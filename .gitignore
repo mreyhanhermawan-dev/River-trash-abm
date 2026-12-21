@@ -10,3 +10,9 @@ env/
 .pytest_cache/
 .DS_Store
 Thumbs.db
+
+# data mentah berukuran besar (unduhan Ina-Geoportal) & output pipeline
+data/data download/
+data/raw/*.tif
+data/processed/*
+!data/processed/.gitkeep

@@ -1,0 +1,972 @@
+<?xml version='1.0' encoding='utf-8'?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://graphml.graphdrawing.org/xmlns http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd">
+  <key id="d19" for="edge" attr.name="lanes" attr.type="string" />
+  <key id="d18" for="edge" attr.name="bridge" attr.type="string" />
+  <key id="d17" for="edge" attr.name="name" attr.type="string" />
+  <key id="d16" for="edge" attr.name="geometry" attr.type="string" />
+  <key id="d15" for="edge" attr.name="grade_abs" attr.type="string" />
+  <key id="d14" for="edge" attr.name="grade" attr.type="string" />
+  <key id="d13" for="edge" attr.name="length" attr.type="string" />
+  <key id="d12" for="edge" attr.name="reversed" attr.type="string" />
+  <key id="d11" for="edge" attr.name="oneway" attr.type="string" />
+  <key id="d10" for="edge" attr.name="highway" attr.type="string" />
+  <key id="d9" for="edge" attr.name="osmid" attr.type="string" />
+  <key id="d8" for="node" attr.name="elevation" attr.type="string" />
+  <key id="d7" for="node" attr.name="street_count" attr.type="string" />
+  <key id="d6" for="node" attr.name="x" attr.type="string" />
+  <key id="d5" for="node" attr.name="y" attr.type="string" />
+  <key id="d4" for="graph" attr.name="has_dem" attr.type="string" />
+  <key id="d3" for="graph" attr.name="simplified" attr.type="string" />
+  <key id="d2" for="graph" attr.name="crs" attr.type="string" />
+  <key id="d1" for="graph" attr.name="created_with" attr.type="string" />
+  <key id="d0" for="graph" attr.name="created_date" attr.type="string" />
+  <graph edgedefault="directed">
+    <node id="7673326982">
+      <data key="d5">9400680.559901975</data>
+      <data key="d6">530351.8837911447</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="9189493593">
+      <data key="d5">9400669.355693195</data>
+      <data key="d6">530341.5427998921</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4073194255">
+      <data key="d5">9400700.624180393</data>
+      <data key="d6">530374.027042667</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="12927609199">
+      <data key="d5">9400652.917561145</data>
+      <data key="d6">530244.9448752814</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7673326984">
+      <data key="d5">9400755.625710282</data>
+      <data key="d6">530235.3863370406</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6129767200">
+      <data key="d5">9400777.609989125</data>
+      <data key="d6">530191.4933939483</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="12196268937">
+      <data key="d5">9400756.811208729</data>
+      <data key="d6">530376.4120994768</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="12196268936">
+      <data key="d5">9400711.459419018</data>
+      <data key="d6">530393.6070735573</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7675649675">
+      <data key="d5">9400645.069501076</data>
+      <data key="d6">530268.6707622489</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4073194266">
+      <data key="d5">9400645.141257541</data>
+      <data key="d6">530281.1448040121</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7673306228">
+      <data key="d5">9400632.222379586</data>
+      <data key="d6">530347.109418651</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7673326950">
+      <data key="d5">9400720.715930792</data>
+      <data key="d6">530310.8905345012</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4073194256">
+      <data key="d5">9400695.482387615</data>
+      <data key="d6">530132.188283137</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="5332769499">
+      <data key="d5">9400651.333466584</data>
+      <data key="d6">530178.6745992253</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6129760317">
+      <data key="d5">9400825.929963162</data>
+      <data key="d6">530038.1375725259</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="12522320146">
+      <data key="d5">9400400.425889516</data>
+      <data key="d6">530401.6752001235</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6129618943">
+      <data key="d5">9400419.871821178</data>
+      <data key="d6">530422.2671615944</data>
+      <data key="d7">4</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6128663871">
+      <data key="d5">9400663.469188467</data>
+      <data key="d6">530280.7099399199</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6129767198">
+      <data key="d5">9400800.93343133</data>
+      <data key="d6">530143.9341446569</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="9748212530">
+      <data key="d5">9400825.731481561</data>
+      <data key="d6">530135.7806444659</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7673347292">
+      <data key="d5">9400786.244167097</data>
+      <data key="d6">530115.5784833584</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="9748212531">
+      <data key="d5">9400848.126176259</data>
+      <data key="d6">530137.9066236936</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="1880217182">
+      <data key="d5">9400868.599540113</data>
+      <data key="d6">530036.6278569506</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6129760312">
+      <data key="d5">9400762.26719319</data>
+      <data key="d6">530141.534987547</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="6147055303">
+      <data key="d5">9400555.838945443</data>
+      <data key="d6">530394.7663292421</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4062500699">
+      <data key="d5">9400619.476328434</data>
+      <data key="d6">530397.4317302804</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="9189493594">
+      <data key="d5">9400651.628079087</data>
+      <data key="d6">530358.9275078413</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="11299044848">
+      <data key="d5">9400561.641569339</data>
+      <data key="d6">530274.1500815034</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7673326965">
+      <data key="d5">9400676.349327426</data>
+      <data key="d6">530202.4152689967</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4062579941">
+      <data key="d5">9400632.205331106</data>
+      <data key="d6">530433.6519966382</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4062500703">
+      <data key="d5">9400598.243116803</data>
+      <data key="d6">530369.1063581645</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="4062500706">
+      <data key="d5">9400526.937064009</data>
+      <data key="d6">530311.1021961005</data>
+      <data key="d7">3</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="11299044847">
+      <data key="d5">9400584.50391262</data>
+      <data key="d6">530293.3034324484</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <node id="7673326972">
+      <data key="d5">9400707.90968688</data>
+      <data key="d6">530249.6778585262</data>
+      <data key="d7">1</data>
+      <data key="d8">0.0</data>
+    </node>
+    <edge source="7673326982" target="9189493593" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">15.290487279528511</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326982" target="4073194255" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">30.00748188172492</data>
+      <data key="d16">LINESTRING (530351.8837911447 9400680.559901975, 530365.1835909128 9400693.829892872, 530374.027042667 9400700.624180393)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326982" target="12927609199" id="0">
+      <data key="d9">[1396815594, 821800779]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">[False, True]</data>
+      <data key="d13">145.56468929322187</data>
+      <data key="d16">LINESTRING (530351.8837911447 9400680.559901975, 530335.5491632901 9400693.113710016, 530318.6126412754 9400697.543005327, 530268.9951271431 9400701.113754485, 530264.2205263616 9400701.314879933, 530262.3241377994 9400696.82776072, 530261.5903444457 9400690.980460715, 530259.482863673 9400685.144833632, 530255.7026700433 9400679.508934127, 530250.1263111817 9400670.535498478, 530244.9448752814 9400652.917561145)</data>
+      <data key="d17">Jalan Kelurahen Tanjung</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9189493593" target="7673326982" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">15.290487279528511</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9189493593" target="9189493594" id="0">
+      <data key="d9">995155425</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">24.895036406571528</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9189493593" target="4073194266" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">70.92129017711362</data>
+      <data key="d16">LINESTRING (530341.5427998921 9400669.355693195, 530324.82776202 9400649.05681788, 530319.7747588964 9400646.041323457, 530310.5683744914 9400645.083769867, 530281.1448040121 9400645.141257541)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194255" target="7673326982" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">30.00748188172492</data>
+      <data key="d16">LINESTRING (530374.027042667 9400700.624180393, 530365.1835909128 9400693.829892872, 530351.8837911447 9400680.559901975)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194255" target="12196268936" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">22.40072040010174</data>
+      <data key="d16">LINESTRING (530374.027042667 9400700.624180393, 530386.3602448077 9400707.693241445, 530393.6070735573 9400711.459419018)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194255" target="7673326950" id="0">
+      <data key="d9">821800776</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">76.23958622687235</data>
+      <data key="d16">LINESTRING (530374.027042667 9400700.624180393, 530365.869432811 9400716.114694633, 530359.0371385363 9400722.61760688, 530352.2025704756 9400724.090893542, 530343.5844213334 9400725.576039262, 530333.4812626253 9400725.879063295, 530326.0476740461 9400725.583958123, 530317.4388664016 9400723.222261624, 530310.8905345012 9400720.715930792)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12927609199" target="7673326965" id="0">
+      <data key="d9">[653995265, 1321902882]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">48.60741441837387</data>
+      <data key="d16">LINESTRING (530244.9448752814 9400652.917561145, 530242.2202053636 9400654.156849612, 530228.2653253394 9400662.166315388, 530202.4152689967 9400676.349327426)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12927609199" target="7675649675" id="0">
+      <data key="d9">653995265</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">25.151983116701103</data>
+      <data key="d16">LINESTRING (530244.9448752814 9400652.917561145, 530256.109360099 9400647.805528682, 530261.5037413375 9400646.288683847, 530268.6707622489 9400645.069501076)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12927609199" target="7673326982" id="0">
+      <data key="d9">[1396815594, 821800779]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">[False, True]</data>
+      <data key="d13">145.56468929322187</data>
+      <data key="d16">LINESTRING (530244.9448752814 9400652.917561145, 530250.1263111817 9400670.535498478, 530255.7026700433 9400679.508934127, 530259.482863673 9400685.144833632, 530261.5903444457 9400690.980460715, 530262.3241377994 9400696.82776072, 530264.2205263616 9400701.314879933, 530268.9951271431 9400701.113754485, 530318.6126412754 9400697.543005327, 530335.5491632901 9400693.113710016, 530351.8837911447 9400680.559901975)</data>
+      <data key="d17">Jalan Kelurahen Tanjung</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326984" target="6129767200" id="0">
+      <data key="d9">821800780</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">49.11922832716892</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129767200" target="7673326984" id="0">
+      <data key="d9">821800780</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">49.11922832716892</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129767200" target="6129767198" id="0">
+      <data key="d9">405097727</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">53.063251542514394</data>
+      <data key="d16">LINESTRING (530191.4933939483 9400777.609989125, 530180.783703844 9400784.092516024, 530143.9341446569 9400800.93343133)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129767200" target="4073194256" id="0">
+      <data key="d9">[1004771258, 1004771259, 405097727]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">102.24000192345348</data>
+      <data key="d16">LINESTRING (530191.4933939483 9400777.609989125, 530184.3752873526 9400764.447729202, 530171.2037535544 9400740.720447684, 530167.7562523979 9400735.847128483, 530153.0370657924 9400719.42731283, 530132.188283137 9400695.482387615)</data>
+      <data key="d18">yes</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12196268937" target="12196268936" id="0">
+      <data key="d9">1317789903</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">48.74831313622769</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12196268936" target="12196268937" id="0">
+      <data key="d9">1317789903</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">48.74831313622769</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12196268936" target="4073194255" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">22.40072040010174</data>
+      <data key="d16">LINESTRING (530393.6070735573 9400711.459419018, 530386.3602448077 9400707.693241445, 530374.027042667 9400700.624180393)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7675649675" target="12927609199" id="0">
+      <data key="d9">653995265</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">25.151983116701103</data>
+      <data key="d16">LINESTRING (530268.6707622489 9400645.069501076, 530261.5037413375 9400646.288683847, 530256.109360099 9400647.805528682, 530244.9448752814 9400652.917561145)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7675649675" target="4073194266" id="0">
+      <data key="d9">653995265</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">12.53020055923606</data>
+      <data key="d16">LINESTRING (530268.6707622489 9400645.069501076, 530274.9074966246 9400644.469767692, 530281.1448040121 9400645.141257541)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7675649675" target="7673306228" id="0">
+      <data key="d9">1219425817</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">99.08024131020048</data>
+      <data key="d16">LINESTRING (530268.6707622489 9400645.069501076, 530282.1800409984 9400631.588436728, 530287.8939423362 9400626.202502735, 530295.7568303235 9400620.42870463, 530314.4091505985 9400613.124567762, 530326.8934315323 9400611.35027229, 530336.999643582 9400617.845532607, 530347.109418651 9400632.222379586)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194266" target="6128663871" id="0">
+      <data key="d9">653995264</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">18.44146147042232</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194266" target="9189493593" id="0">
+      <data key="d9">405097637</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">70.92129017711362</data>
+      <data key="d16">LINESTRING (530281.1448040121 9400645.141257541, 530310.5683744914 9400645.083769867, 530319.7747588964 9400646.041323457, 530324.82776202 9400649.05681788, 530341.5427998921 9400669.355693195)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194266" target="7675649675" id="0">
+      <data key="d9">653995265</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">12.53020055923606</data>
+      <data key="d16">LINESTRING (530281.1448040121 9400645.141257541, 530274.9074966246 9400644.469767692, 530268.6707622489 9400645.069501076)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673306228" target="9189493594" id="0">
+      <data key="d9">403956229</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">23.21547953197874</data>
+      <data key="d16">LINESTRING (530347.109418651 9400632.222379586, 530348.6733767517 9400636.510672677, 530354.09322867 9400642.333746431, 530356.8422108061 9400645.86982346, 530358.9275078413 9400651.628079087)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673306228" target="4062500703" id="0">
+      <data key="d9">403956229</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">41.45498645803883</data>
+      <data key="d16">LINESTRING (530347.109418651 9400632.222379586, 530348.4352962931 9400624.47284029, 530355.1221012727 9400614.731136154, 530369.1063581645 9400598.243116803)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673306228" target="7675649675" id="0">
+      <data key="d9">1219425817</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">99.08024131020048</data>
+      <data key="d16">LINESTRING (530347.109418651 9400632.222379586, 530336.999643582 9400617.845532607, 530326.8934315323 9400611.35027229, 530314.4091505985 9400613.124567762, 530295.7568303235 9400620.42870463, 530287.8939423362 9400626.202502735, 530282.1800409984 9400631.588436728, 530268.6707622489 9400645.069501076)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326950" target="4073194255" id="0">
+      <data key="d9">821800776</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">76.23958622687233</data>
+      <data key="d16">LINESTRING (530310.8905345012 9400720.715930792, 530317.4388664016 9400723.222261624, 530326.0476740461 9400725.583958123, 530333.4812626253 9400725.879063295, 530343.5844213334 9400725.576039262, 530352.2025704756 9400724.090893542, 530359.0371385363 9400722.61760688, 530365.869432811 9400716.114694633, 530374.027042667 9400700.624180393)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194256" target="5332769499" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">64.2702044084603</data>
+      <data key="d16">LINESTRING (530132.188283137 9400695.482387615, 530158.2881357744 9400670.11252093, 530178.6745992253 9400651.333466584)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194256" target="6129760317" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">167.31014455940843</data>
+      <data key="d16">LINESTRING (530132.188283137 9400695.482387615, 530095.8005546662 9400729.257984418, 530065.8249168487 9400758.255310116, 530059.5356438166 9400765.255382523, 530053.9224597459 9400772.973669628, 530048.099347623 9400781.941165632, 530043.8493356085 9400790.907957591, 530039.9655449536 9400801.311621042, 530038.4535569121 9400814.112967828, 530038.1375725259 9400825.929963162)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4073194256" target="6129767200" id="0">
+      <data key="d9">[1004771258, 1004771259, 405097727]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">102.24000192345348</data>
+      <data key="d16">LINESTRING (530132.188283137 9400695.482387615, 530153.0370657924 9400719.42731283, 530167.7562523979 9400735.847128483, 530171.2037535544 9400740.720447684, 530184.3752873526 9400764.447729202, 530191.4933939483 9400777.609989125)</data>
+      <data key="d18">yes</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="5332769499" target="11299044848" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">131.307734665626</data>
+      <data key="d16">LINESTRING (530178.6745992253 9400651.333466584, 530256.9308518234 9400577.82151034, 530274.1500815034 9400561.641569339)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="5332769499" target="4073194256" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">64.2702044084603</data>
+      <data key="d16">LINESTRING (530178.6745992253 9400651.333466584, 530158.2881357744 9400670.11252093, 530132.188283137 9400695.482387615)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="5332769499" target="7673326965" id="0">
+      <data key="d9">1062040590</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">34.590098806108074</data>
+      <data key="d16">LINESTRING (530178.6745992253 9400651.333466584, 530187.341639338 9400660.051273938, 530194.6899381656 9400667.78585625, 530202.4152689967 9400676.349327426)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129760317" target="4073194256" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">167.31014455940846</data>
+      <data key="d16">LINESTRING (530038.1375725259 9400825.929963162, 530038.4535569121 9400814.112967828, 530039.9655449536 9400801.311621042, 530043.8493356085 9400790.907957591, 530048.099347623 9400781.941165632, 530053.9224597459 9400772.973669628, 530059.5356438166 9400765.255382523, 530065.8249168487 9400758.255310116, 530095.8005546662 9400729.257984418, 530132.188283137 9400695.482387615)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129760317" target="1880217182" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">42.94906753244098</data>
+      <data key="d16">LINESTRING (530038.1375725259 9400825.929963162, 530037.8214594364 9400837.459551392, 530037.2625500235 9400851.056368496, 530036.6278569506 9400868.599540113)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129760317" target="7673347292" id="0">
+      <data key="d9">654116410</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">92.48556388609657</data>
+      <data key="d16">LINESTRING (530038.1375725259 9400825.929963162, 530056.5935004293 9400825.181083562, 530069.2221040584 9400823.992642228, 530079.7674787623 9400821.62234031, 530086.0023841092 9400816.899439396, 530107.085590522 9400795.334460516, 530115.5784833584 9400786.244167097)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="12522320146" target="6129618943" id="0">
+      <data key="d9">1353310877</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">28.39051041203235</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129618943" target="4062500706" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">154.7182135942355</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129618943" target="12522320146" id="0">
+      <data key="d9">1353310877</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">28.39051041203235</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6128663871" target="4073194266" id="0">
+      <data key="d9">653995264</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">18.44146147042232</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129767198" target="6129767200" id="0">
+      <data key="d9">405097727</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">53.063251542514394</data>
+      <data key="d16">LINESTRING (530143.9341446569 9400800.93343133, 530180.783703844 9400784.092516024, 530191.4933939483 9400777.609989125)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9748212530" target="7673347292" id="0">
+      <data key="d9">821800781</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">44.60771712731888</data>
+      <data key="d16">LINESTRING (530135.7806444659 9400825.731481561, 530125.5253809431 9400808.027379373, 530115.5784833584 9400786.244167097)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673347292" target="6129760312" id="0">
+      <data key="d9">654116410</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">35.41789316331797</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673347292" target="6129760317" id="0">
+      <data key="d9">654116410</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">92.48556388609657</data>
+      <data key="d16">LINESTRING (530115.5784833584 9400786.244167097, 530107.085590522 9400795.334460516, 530086.0023841092 9400816.899439396, 530079.7674787623 9400821.62234031, 530069.2221040584 9400823.992642228, 530056.5935004293 9400825.181083562, 530038.1375725259 9400825.929963162)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673347292" target="9748212530" id="0">
+      <data key="d9">821800781</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">44.60771712731888</data>
+      <data key="d16">LINESTRING (530115.5784833584 9400786.244167097, 530125.5253809431 9400808.027379373, 530135.7806444659 9400825.731481561)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9748212531" target="1880217182" id="0">
+      <data key="d9">405097708</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">103.30050001370155</data>
+      <data key="d16">LINESTRING (530137.9066236936 9400848.126176259, 530102.714707018 9400855.946160724, 530083.1191569021 9400859.912311753, 530056.7555011994 9400865.384845056, 530036.6278569506 9400868.599540113)</data>
+      <data key="d17">Jalan Matlias IV</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="1880217182" target="6129760317" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">42.94906753244098</data>
+      <data key="d16">LINESTRING (530036.6278569506 9400868.599540113, 530037.2625500235 9400851.056368496, 530037.8214594364 9400837.459551392, 530038.1375725259 9400825.929963162)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="1880217182" target="9748212531" id="0">
+      <data key="d9">405097708</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">103.30050001370157</data>
+      <data key="d16">LINESTRING (530036.6278569506 9400868.599540113, 530056.7555011994 9400865.384845056, 530083.1191569021 9400859.912311753, 530102.714707018 9400855.946160724, 530137.9066236936 9400848.126176259)</data>
+      <data key="d17">Jalan Matlias IV</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6129760312" target="7673347292" id="0">
+      <data key="d9">654116410</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">35.41789316331797</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="6147055303" target="4062500699" id="0">
+      <data key="d9">656177698</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">68.32716418885677</data>
+      <data key="d16">LINESTRING (530394.7663292421 9400555.838945443, 530397.2956135934 9400563.498308385, 530401.7576451371 9400582.531489592, 530403.8430795172 9400588.588205306, 530405.7720839616 9400591.693540776, 530407.4027091564 9400596.412913334, 530406.2309622775 9400602.01788448, 530402.7992718149 9400607.623878611, 530397.4317302804 9400619.476328434)</data>
+      <data key="d17">Gang Markisa</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500699" target="4062579941" id="0">
+      <data key="d9">624644173</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">38.391041988087096</data>
+      <data key="d17">Jati</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500699" target="4062500703" id="0">
+      <data key="d9">624644173</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">35.71862051936863</data>
+      <data key="d16">LINESTRING (530397.4317302804 9400619.476328434, 530382.4945012603 9400610.916141335, 530374.2489852486 9400603.469391624, 530369.1063581645 9400598.243116803)</data>
+      <data key="d17">Jati</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500699" target="6147055303" id="0">
+      <data key="d9">656177698</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">68.32716418885677</data>
+      <data key="d16">LINESTRING (530397.4317302804 9400619.476328434, 530402.7992718149 9400607.623878611, 530406.2309622775 9400602.01788448, 530407.4027091564 9400596.412913334, 530405.7720839616 9400591.693540776, 530403.8430795172 9400588.588205306, 530401.7576451371 9400582.531489592, 530397.2956135934 9400563.498308385, 530394.7663292421 9400555.838945443)</data>
+      <data key="d17">Gang Markisa</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9189493594" target="9189493593" id="0">
+      <data key="d9">995155425</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">24.895036406571528</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="9189493594" target="7673306228" id="0">
+      <data key="d9">403956229</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">23.21547953197874</data>
+      <data key="d16">LINESTRING (530358.9275078413 9400651.628079087, 530356.8422108061 9400645.86982346, 530354.09322867 9400642.333746431, 530348.6733767517 9400636.510672677, 530347.109418651 9400632.222379586)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="11299044848" target="4062500706" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">50.8140170142047</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="11299044848" target="11299044847" id="0">
+      <data key="d9">1219425815</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">29.91969228890596</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="11299044848" target="5332769499" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">131.307734665626</data>
+      <data key="d16">LINESTRING (530274.1500815034 9400561.641569339, 530256.9308518234 9400577.82151034, 530178.6745992253 9400651.333466584)</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326965" target="7673326972" id="0">
+      <data key="d9">[1396814081, 1062040590]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">72.78842864451327</data>
+      <data key="d16">LINESTRING (530202.4152689967 9400676.349327426, 530204.4881132802 9400679.078763442, 530209.2544778486 9400685.20060347, 530220.5618099177 9400702.097269518, 530225.8723656535 9400711.236638894, 530228.2895653591 9400716.033040069, 530230.3621780758 9400718.242931752, 530232.7438554036 9400717.954452768, 530249.6778585262 9400707.90968688)</data>
+      <data key="d17">Jalan Kelurahen Tanjung</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326965" target="5332769499" id="0">
+      <data key="d9">1062040590</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">34.590098806108074</data>
+      <data key="d16">LINESTRING (530202.4152689967 9400676.349327426, 530194.6899381656 9400667.78585625, 530187.341639338 9400660.051273938, 530178.6745992253 9400651.333466584)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326965" target="12927609199" id="0">
+      <data key="d9">[653995265, 1321902882]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">48.60741441837387</data>
+      <data key="d16">LINESTRING (530202.4152689967 9400676.349327426, 530228.2653253394 9400662.166315388, 530242.2202053636 9400654.156849612, 530244.9448752814 9400652.917561145)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062579941" target="4062500699" id="0">
+      <data key="d9">624644173</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">38.391041988087096</data>
+      <data key="d17">Jati</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500703" target="7673306228" id="0">
+      <data key="d9">403956229</data>
+      <data key="d10">residential</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">41.454986458038825</data>
+      <data key="d16">LINESTRING (530369.1063581645 9400598.243116803, 530355.1221012727 9400614.731136154, 530348.4352962931 9400624.47284029, 530347.109418651 9400632.222379586)</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500703" target="4062500706" id="0">
+      <data key="d9">624644173</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">92.26982827917578</data>
+      <data key="d16">LINESTRING (530369.1063581645 9400598.243116803, 530359.3861070443 9400587.823473059, 530336.1092297087 9400559.579652205, 530311.1021961005 9400526.937064009)</data>
+      <data key="d17">Jati</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500703" target="4062500699" id="0">
+      <data key="d9">624644173</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">35.71862051936863</data>
+      <data key="d16">LINESTRING (530369.1063581645 9400598.243116803, 530374.2489852486 9400603.469391624, 530382.4945012603 9400610.916141335, 530397.4317302804 9400619.476328434)</data>
+      <data key="d17">Jati</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500706" target="6129618943" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">False</data>
+      <data key="d13">154.7182135942355</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500706" target="11299044848" id="0">
+      <data key="d9">177600304</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">50.8140170142047</data>
+      <data key="d17">Jalan Doktorandus Haji Muhammad Thabrani Daud</data>
+      <data key="d19">2</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="4062500706" target="4062500703" id="0">
+      <data key="d9">624644173</data>
+      <data key="d10">tertiary</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">92.26982827917578</data>
+      <data key="d16">LINESTRING (530311.1021961005 9400526.937064009, 530336.1092297087 9400559.579652205, 530359.3861070443 9400587.823473059, 530369.1063581645 9400598.243116803)</data>
+      <data key="d17">Jati</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="11299044847" target="11299044848" id="0">
+      <data key="d9">1219425815</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">29.91969228890596</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <edge source="7673326972" target="7673326965" id="0">
+      <data key="d9">[1396814081, 1062040590]</data>
+      <data key="d10">living_street</data>
+      <data key="d11">False</data>
+      <data key="d12">True</data>
+      <data key="d13">72.78842864451327</data>
+      <data key="d16">LINESTRING (530249.6778585262 9400707.90968688, 530232.7438554036 9400717.954452768, 530230.3621780758 9400718.242931752, 530228.2895653591 9400716.033040069, 530225.8723656535 9400711.236638894, 530220.5618099177 9400702.097269518, 530209.2544778486 9400685.20060347, 530204.4881132802 9400679.078763442, 530202.4152689967 9400676.349327426)</data>
+      <data key="d17">Jalan Kelurahen Tanjung</data>
+      <data key="d14">0.0</data>
+      <data key="d15">0.0</data>
+    </edge>
+    <data key="d0">2026-12-22 00:56:26</data>
+    <data key="d1">OSMnx 2.2.0</data>
+    <data key="d2">EPSG:32748</data>
+    <data key="d3">True</data>
+    <data key="d4">False</data>
+  </graph>
+</graphml>

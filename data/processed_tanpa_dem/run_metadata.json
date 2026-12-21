@@ -1,0 +1,45 @@
+{
+  "generated_at": "2026-12-21T17:56:27.318426+00:00",
+  "aoi_path": "data/raw/aoi_uji_kecil.geojson",
+  "utm_crs": "EPSG:32748",
+  "has_dem": false,
+  "dem_source": null,
+  "counts": {
+    "graph_nodes": 34,
+    "graph_edges": 72,
+    "households": 358,
+    "isolated_households": 177,
+    "river_segments": 0,
+    "tps": 0
+  },
+  "params": {
+    "tpb_weights": {
+      "w1_attitude": 0.3,
+      "w2_norm": 0.3,
+      "w3_pbc": 0.4
+    },
+    "decision_function": {
+      "sigmoid_k": 6.0,
+      "sigmoid_theta": 0.5,
+      "dirty_river_alpha": 0.2
+    },
+    "topography": {
+      "uphill_penalty_beta": 5.0,
+      "bottleneck_slope_threshold": 0.01
+    },
+    "spatial": {
+      "neighbor_radius_m": 40.0,
+      "max_snap_distance_m": 50.0,
+      "max_agents_before_cluster": 5000,
+      "cluster_radius_m": 25.0
+    },
+    "simulation": {
+      "simulation_days": 30,
+      "monte_carlo_runs": 30,
+      "default_daily_waste_kg": 2.5,
+      "default_storage_capacity_kg": 7.5,
+      "default_tps_capacity_kg": 1000.0,
+      "default_pickup_interval_days": 2
+    }
+  }
+}

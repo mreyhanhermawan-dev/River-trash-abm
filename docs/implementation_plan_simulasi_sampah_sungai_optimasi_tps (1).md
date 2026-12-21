@@ -1,69 +1,87 @@
 # Implementation Plan: River Waste ABM & TPS Optimization
 
-Dokumen ini adalah panduan implementasi teknis (*AI-Ready & Developer-Friendly Blueprint*) untuk membangun sistem **Simulasi Perilaku Pembuangan Sampah Sungai & Optimasi Penempatan TPS Berbasis Spasial & Kontur (DEMNAS)** sesuai spesifikasi pada `prd_simulasi_sampah_sungai.md` (Versi 1.4).
+Dokumen ini adalah panduan implementasi teknis (*AI-Ready & Developer-Friendly Blueprint*) untuk membangun sistem **Simulasi Perilaku Pembuangan Sampah Sungai & Optimasi Penempatan TPS Berbasis Spasial & Kontur (DEMNAS)** sesuai spesifikasi pada `docs/prd_spesifikasi_teknis_simulasi_sampah_sungai_optimasi_tps_v1.5.md` (Versi 1.5).
+
+**Status implementasi:** Fase 0 dan Fase 1 **selesai & terverifikasi**; Fase 2–6 belum dikerjakan.
+
+**Riwayat revisi:** Revisi 2 (22 Desember 2026) — diselaraskan dengan implementasi Fase 0–1: struktur file aktual, data resmi Ina-Geoportal, penanganan DEMNAS, chunking/cache OSM, aturan clipping AOI, bukti output, dan pemetaan fase PRD v1.5.
 
 ## 1. Struktur Direktori Proyek
 
-Buat struktur folder berikut sebelum mulai menulis kode:
+Struktur aktual (file bertanda ✅ sudah ada, ⬜ belum diisi implementasi Fase 2–6):
 
 ```text
-river-waste-abm/
+project abm sampah/
 ├── config/
-│   └── default_params.yaml       # Parameter global TPB, bobot tanjakan, & batas performa
+│   └── default_params.yaml       ✅ Parameter global TPB, bobot tanjakan, & batas performa
 ├── data/
-│   ├── raw/                      # Input AOI (.geojson), DEM (.tif), & titik TPS eksisting
-│   └── processed/                # Cache graph jalan (.graphml) & matriks jarak (.parquet)
+│   ├── data download/            # Unduhan Ina-Geoportal (diabaikan git): GDB batas, tile DEMNAS, Excel TPS
+│   ├── raw/
+│   │   ├── aoi_bandar_lampung.geojson  ✅ AOI resmi Kota Bandar Lampung (region_name=kota_bandar_lampung)
+│   │   ├── aoi.geojson                 ✅ Salinan AOI aktif
+│   │   ├── aoi_kedaton.geojson         ✅ AOI pilot padat
+│   │   ├── aoi_jagabaya_ii.geojson     ✅ AOI pilot perumahan
+│   │   ├── aoi_uji_kecil.geojson       ✅ AOI uji kecil (uji tanpa DEM)
+│   │   ├── demnas_bandar_lampung.tif   ✅ DEMNAS gabungan + tambalan selatan (siap pakai, EPSG:4326)
+│   │   ├── dem_bandar_lampung.tif      ✅ DEM cadangan Copernicus GLO-30
+│   │   └── tps_points.geojson          ✅ 75 TPS (hasil konversi Excel)
+│   ├── processed/                ✅ Output pipeline AOI kota (lihat daftar output di Fase 1)
+│   ├── processed_pilot_dense/    ✅ Output pilot Kel. Kedaton
+│   ├── processed_pilot_residential/ ✅ Output pilot Kel. Jagabaya II
+│   ├── processed_tanpa_dem/      ✅ Output uji fallback tanpa DEM
+│   └── processed/osm_cache/      ✅ Cache respons OSMnx/Overpass (satu cache per out-dir)
+├── scripts/
+│   ├── siapkan_data_tanahair.py  ✅ GDB batas → AOI + DEMNAS merge/crop/tambal → DEM siap pakai
+│   └── import_tps_xlsx.py        ✅ Excel TPS → tps_points.geojson
 ├── src/
-│   ├── data_pipeline/
-│   │   ├── crs_utils.py          # Auto-deteksi & konversi vektor/raster ke UTM lokal
-│   │   ├── osm_fetcher.py        # Tarik jalan, sungai, & bangunan via OSMnx
-│   │   ├── elevation.py          # Ekstraksi elevasi DEMNAS/SRTM ke node jalan & sungai
-│   │   └── cleaner.py            # Snap bangunan ke jalan & penanganan disconnected graph
-│   ├── spatial/
-│   │   ├── network_analysis.py   # Hitung d_eff_tps & d_eff_sungai (slope-weighted Dijkstra)
-│   │   ├── bottleneck.py         # Analisis arah aliran & titik rawan sumbatan sungai
-│   │   └── clustering.py         # Super-agent clustering jika bangunan > 5.000
-│   ├── simulation/
-│   │   ├── agents.py             # HouseholdAgent, TPSAgent, SanitationAgent (Mesa)
-│   │   ├── model.py              # WasteSimulationModel (TPB math & tick lifecycle)
-│   │   └── scenarios.py          # Definisi skenario What-If & optimasi titik TPS
-│   ├── experiments/
-│   │   └── monte_carlo.py        # Runner 30-50x iterasi + agregasi mean/std
-│   └── export/
-│       └── gis_exporter.py       # Ekspor risk_map, recommended_tps, & bottleneck_map ke GeoJSON
+│   ├── data_pipeline/            ✅ Fase 1 selesai
+│   │   ├── pipeline.py           ✅ Orkestrator CLI + run_metadata.json + clipping AOI
+│   │   ├── schema.py             ✅ Validasi data contract
+│   │   ├── crs_utils.py          ✅ prepare_dem, get_local_utm, to_local_utm
+│   │   ├── osm_fetcher.py        ✅ Fetch OSM (chunking ≤25 km², cache, mirror) + load lokal
+│   │   ├── elevation.py          ✅ Elevasi/grade graf + elevasi/slope segmen sungai
+│   │   └── cleaner.py            ✅ Largest component, rivers_to_lines, segment_rivers, snap
+│   ├── spatial/                  ⬜ Fase 2 (network_analysis, bottleneck, clustering)
+│   ├── simulation/               ⬜ Fase 3 (agents, model, scenarios)
+│   ├── experiments/              ⬜ Fase 4 (monte_carlo)
+│   └── export/                   ⬜ Fase 5 (gis_exporter)
 ├── app/
-│   └── dashboard.py              # Antarmuka interaktif (Streamlit + Folium)
-├── tests/                        # Unit test (pytest)
-├── requirements.txt
-└── README.md
+│   └── dashboard.py              ⬜ Fase 5 (Streamlit + Folium)
+├── tests/                        ✅ 26 test lulus (Fase 0–1; test Fase 2–6 menyusul)
+├── requirements.txt              ✅ Versi terpin
+└── README.md                     ✅ Termasuk alur data resmi Ina-Geoportal
 ```
 
-## 2. Fase 0: Setup Environment & Konfigurasi
+## 2. Fase 0: Setup Environment & Konfigurasi ✅ SELESAI
 
 **Tujuan:** Menyiapkan *environment* Python yang terisolasi dan file konfigurasi terpusat agar tidak ada angka *hardcoded* di dalam kode.
 
 ### Tugas
 
 1. **Inisialisasi Virtual Environment & Dependencies**
-   * Gunakan **Python 3.10+**.
-   * Isi `requirements.txt` dengan library inti (termasuk `rasterio` untuk membaca DEMNAS):
+   * Gunakan **Python 3.12** (venv proyek: `.venv`, Python 3.12.10).
+   * Isi `requirements.txt` dengan versi terpin aktual:
      ```text
-     osmnx>=1.9.0
-     networkx>=3.2
-     geopandas>=0.14.0
-     shapely>=2.0.0
-     rasterio>=1.3.0
-     mesa>=2.3.0
-     numpy>=1.26.0
-     pandas>=2.2.0
-     scipy>=1.12.0
-     pyyaml>=6.0
-     streamlit>=1.35.0
-     folium>=0.16.0
-     streamlit-folium>=0.20.0
-     plotly>=5.20.0
-     pytest>=8.0.0
+     osmnx>=2.2,<3
+     networkx>=3.7,<4
+     geopandas>=1.2,<2
+     shapely>=2.1,<3
+     rasterio>=1.5,<2
+     mesa>=3.5,<4
+     numpy>=1.26,<3
+     pandas>=2.2,<4
+     scipy>=1.12,<3
+     pyyaml>=6.0,<7
+     openpyxl>=3.1,<4
+     joblib>=1.4,<2
+     pyarrow>=15,<30
+     streamlit>=1.35,<2
+     folium>=0.16,<1
+     streamlit-folium>=0.20,<1
+     plotly>=5.20,<8
+     pytest>=8.0,<10
      ```
+     (`openpyxl` untuk impor Excel TPS, `pyarrow` untuk parquet, `joblib` untuk Monte Carlo paralel.)
 
 2. **Buat `config/default_params.yaml`**
    * Definisikan seluruh parameter default simulasi dan topografi:
@@ -95,55 +113,87 @@ river-waste-abm/
 
 ### Kriteria Verifikasi (Definition of Done)
 
-* [ ] `pip install -r requirements.txt` berhasil tanpa konflik dependensi (termasuk `rasterio`).
-* [ ] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load`.
+* [x] `pip install -r requirements.txt` berhasil tanpa konflik dependensi (termasuk `rasterio`).
+* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 26 passed).
 
-## 3. Fase 1: Data Ingestion, Elevasi (DEMNAS), & Preprocessing Pipeline
+## 3. Fase 1: Data Ingestion, Elevasi (DEMNAS), & Preprocessing Pipeline ✅ SELESAI
 
-**Target File:** `src/data_pipeline/crs_utils.py`, `osm_fetcher.py`, `elevation.py`, `cleaner.py`
+**Target File:** `src/data_pipeline/crs_utils.py`, `osm_fetcher.py`, `elevation.py`, `cleaner.py`, `pipeline.py`, `schema.py`, `scripts/siapkan_data_tanahair.py`, `scripts/import_tps_xlsx.py`
 
-### Tugas
+### Tugas (sesuai implementasi aktual)
 
-1. **Auto-UTM Projection (`crs_utils.py`)**
-   * Buat fungsi `to_local_utm(gdf)`: baca *centroid* dari poligon AOI (`EPSG:4326`), hitung kode EPSG UTM lokal secara otomatis menggunakan `gdf.estimate_utm_crs()`, lalu proyeksikan seluruh layer ke satuan **meter**.
-2. **Ekstraksi Data Spasial (`osm_fetcher.py`)**
-   * Input: 1 file poligon batas wilayah (`aoi.geojson`).
-   * Tarik **jaringan jalan & gang** via `osmnx.graph_from_polygon(aoi, network_type='walk')`.
-   * Tarik **poligon bangunan** via `osmnx.features_from_polygon(aoi, tags={'building': True})`, ubah menjadi *centroid* (`building_id`, `geometry`).
-   * Tarik **sungai** via `osmnx.features_from_polygon(aoi, tags={'waterway': ['river', 'stream', 'canal']})`.
-3. **Integrasi Elevasi & Kemiringan (`elevation.py`)**
-   * Buat fungsi `attach_elevation_to_graph(G, dem_path)`:
-     * Jika `dem_path` ada: gunakan `osmnx.elevation.add_node_elevations_raster(G, dem_path)` lalu `osmnx.elevation.add_edge_grades(G)` untuk menghitung `grade` ($\Delta z / L$) pada tiap ruas jalan.
-     * Jika `dem_path` kosong (`None`): set atribut `grade = 0.0` pada semua *edge* dan tampilkan *warning log* (mode medan datar).
-   * Buat fungsi `sample_river_elevation(river_gdf, dem_path)`: ekstrak nilai elevasi di sepanjang titik-titik segmen sungai menggunakan `rasterio` untuk menentukan arah aliran (hulu ke hilir).
-4. **Data Cleaning & Edge Cases (`cleaner.py`)**
-   * **Disconnected Graph:** Ambil komponen graf terbesar (`weakly_connected_components`).
-   * **Snapping:** Hubungkan titik rumah dan TPS ke *node* jalan terdekat (`ox.distance.nearest_nodes`). Jika jarak $> 50\text{ m}$, tandai `isolated = True` dan gunakan *fallback* jarak Euclidean $\times 1.3$.
-   * **Sungai Poligon:** Konversi poligon sungai ke garis tepi (`boundary`).
+1. **Persiapan Data Resmi Ina-Geoportal (`scripts/siapkan_data_tanahair.py`, `scripts/import_tps_xlsx.py`)**
+   * Membaca batas wilayah dari FileGDB `BATASWILAYAH_*` yang terekstrak bertingkat; level `kabkota`/`kecamatan`/`desa`, pencocokan persis `WADMKK = 'Kota Bandar Lampung'`; opsi `--list` untuk daftar nama resmi.
+   * Menulis AOI GeoJSON dengan `region_name` & `zone_type` (divalidasi `schema.validate_layer`), reproyeksi ke `EPSG:4326`, mendukung `Polygon`/`MultiPolygon`.
+   * Menggabungkan tile `DEMNAS_*.tif` tanpa CRS (di-assign `EPSG:4326`), memotong ke bbox AOI + buffer, menambal area di luar cakupan tile dengan DEM cadangan (Copernicus GLO-30) via `rasterio.warp.reproject`, mengisi sisa `NaN` dengan tetangga terdekat, menulis GeoTIFF `float32` ber-CRS `EPSG:4326`.
+   * Mengonversi `Profil_TPS_Bandar_Lampung.xlsx` → `data/raw/tps_points.geojson` (duplikat persis dibuang, kapasitas "N Ton" → kg, non-ton memakai default 1.000 kg + flag `kapasitas_terbaca=false`).
+2. **Auto-UTM Projection (`crs_utils.py`)**
+   * `get_local_utm(aoi)` memakai `estimate_utm_crs()` (Bandar Lampung → `EPSG:32748`); `to_local_utm(gdf, utm)` memproyeksikan layer ke meter.
+   * `prepare_dem(dem_path, utm, out_path)` memvalidasi CRS raster, mengisi `NoData` dari piksel valid terdekat, me-reproject ke UTM, dan menulis `data/processed/dem_utm.tif` (atau `<out-dir>/dem_utm.tif`).
+3. **Ekstraksi Data Spasial (`osm_fetcher.py`)**
+   * `load_aoi`: membaca & memvalidasi AOI; jika file tidak ada memberi pesan berisi daftar `aoi*.geojson` yang tersedia.
+   * `load_or_fetch(layer, raw_dir, aoi, fetch_fn)`: memprioritaskan `data/raw/<layer>.geojson`; jika tidak ada, fetch OSM.
+   * `fetch_road_graph`: `ox.graph.graph_from_polygon(polygon, network_type='walk')`; poligon AOI yang multipart memakai bagian terbesar (`_polygon_of`).
+   * `fetch_buildings`: tag `{'building': True}`, poligon → titik representatif, kolom `building_id`, `est_occupants` (default 4).
+   * `fetch_rivers`: tag `waterway=river|stream|canal|riverbank` + `natural=water`.
+   * **Ketahanan Overpass:** `_split_polygon` memecah area menjadi grid dengan luas sel ≤25 km²; `_fetch_features_once` memecah lagi ke sub-grid bila timeout/HTTP 413; hasil digabung dan dideduplikasi. Cache OSMnx di `<out-dir>/osm_cache`; endpoint mirror diatur via `OSM_OVERPASS_URL` (default `https://overpass.openstreetmap.fr/api`), `requests_timeout=120`.
+4. **Integrasi Elevasi & Kemiringan (`elevation.py`)**
+   * `attach_elevation_to_graph(G, dem_path=None)`: parameter `dem_path` adalah path raster UTM hasil `prepare_dem`. Jika ada: `ox.elevation.add_node_elevations_raster(G, str(dem_path), cpus=1)`, node non-finite diisi median elevasi valid, lalu `ox.elevation.add_edge_grades(G)` (atribut `grade`, `grade_abs`); `G.graph['has_dem'] = True`.
+   * Jika `dem_path` kosong: semua node `elevation = 0`, edge `grade = grade_abs = 0.0`, `has_dem = False`, warning log.
+   * `sample_river_elevation(segments, dem_path=None)`: menerima GeoDataFrame segmen sungai UTM; mengambil elevasi titik awal & akhir segmen (`rasterio.sample`), mengisi NaN dari titik valid terdekat (KDTree), lalu `slope = (elev_end − elev_start) / length_m`; tanpa DEM → `elev_start/elev_end/slope = NaN` (bottleneck nonaktif). Penentuan arah hulu→hilir dilakukan di Fase 2.
+5. **Data Cleaning & Edge Cases (`cleaner.py`)**
+   * **Disconnected Graph:** `keep_largest_component` mengambil komponen terlemah-terhubung terbesar (`weakly_connected_components`).
+   * **Snapping:** `snap_points_to_graph` menghubungkan titik bangunan & TPS ke node jalan terdekat (`ox.distance.nearest_nodes`), mencatat `street_node`, `snap_distance_m`, dan `isolated = snap_distance_m > max_snap_distance_m` (default 50 m). Fallback Euclidean ×1,3 untuk `isolated` dipakai di Fase 2/3.
+   * **Sungai:** poligon → garis tepi (`rivers_to_lines`), lalu `segment_rivers` memotong tiap garis per ±`--river-step-m` (default 50 m) menjadi `segment_id`, `segment_seq`, `length_m`.
+   * **Clipping AOI (`pipeline.py`):** bangunan, TPS difilter dengan `intersects`; geometri sungai di-`intersection` dengan AOI lalu di-explode; seluruh layer lokal dipotong ke AOI sebelum diproses.
+6. **Orkestrator (`pipeline.py`)**
+   * CLI: `python -m src.data_pipeline.pipeline --aoi ... --dem ... [--raw-dir data/raw] [--out-dir data/processed] [--river-step-m 50]`.
+   * Output: `road_network.graphml`, `households.parquet` (`building_id`, `est_occupants`, `street_node`, `snap_distance_m`, `isolated`, `geometry`), `river.parquet` (`river_id`, `segment_id`, `segment_seq`, `length_m`, `elev_start`, `elev_end`, `slope`, `geometry`), `tps.parquet`, `dem_utm.tif`, `aoi_utm.geojson`, `run_metadata.json`.
+   * `run_metadata.json` mencatat `generated_at`, `aoi_path`, `utm_crs`, `has_dem`, `dem_source`, `counts` (graph nodes/edges, households, isolated, river segments, tps), dan `params`.
+
+### Bukti Output Aktual
+
+| Run | AOI | Household | Graf (node/edge) | Segmen sungai | TPS | Catatan |
+| :--- | :--- | ---: | ---: | ---: | ---: | :--- |
+| Kota + DEMNAS | `data/raw/aoi_bandar_lampung.geojson` | 146.249 (23.977 isolated) | 30.644 / 77.184 | 1.309 (63,51 km) | 75 | `has_dem=true`, elevasi node −1,2 s.d. 505,2 m; mean `|grade|` 0,0285; 525 segmen `|slope|<0,01` |
+| Pilot padat | `data/raw/aoi_kedaton.geojson` | 559 (118 isolated) | 328 / 766 | 51 (1,928 km) | 2 | `data/processed_pilot_dense/` |
+| Pilot perumahan | `data/raw/aoi_jagabaya_ii.geojson` | 2.629 (368 isolated) | 251 / 610 | 17 (451 m) | 1 | `data/processed_pilot_residential/` |
+| Tanpa DEM | `data/raw/aoi_uji_kecil.geojson` | 358 | 34 / 72 | 0 | 0 | `has_dem=false`; seluruh 72 edge `grade=0.0`; `data/processed_tanpa_dem/` |
 
 ### Kriteria Verifikasi (Definition of Done)
 
-* [ ] Memasukkan `aoi.geojson` + `dem.tif` berhasil menghasilkan `road_network.graphml` (dengan atribut `elevation` dan `grade`), `households.parquet`, dan `river.parquet` di `data/processed/`.
-* [ ] Jika `dem.tif` tidak diberikan, sistem tetap berjalan lancar dengan `grade = 0.0`.
+* [x] Memasukkan `aoi.geojson` + `dem.tif` berhasil menghasilkan `road_network.graphml` (dengan atribut `elevation` dan `grade`), `households.parquet`, dan `river.parquet` di `data/processed/`. **Bukti:** run kota + 2 pilot di tabel atas; `river.parquet` 1.309 segmen tanpa `NaN` pada `slope`; `run_metadata.json` `has_dem: true`.
+* [x] Jika `dem.tif` tidak diberikan, sistem tetap berjalan lancar dengan `grade = 0.0`. **Bukti:** `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, `dem_source: null`, 72 edge dengan nilai unik `grade = 0.0`.
+* [x] Test unit Fase 0–1 lulus: `pytest -q` → **26 passed** (`test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`).
 
-## 4. Fase 2: Spatial Network & Bottleneck Engine
+## 4. Fase 2: Spatial Network & Bottleneck Engine ⬜ BELUM
 
 **Target File:** `src/spatial/network_analysis.py`, `src/spatial/bottleneck.py`, `src/spatial/clustering.py`
+
+### Interface dari Fase 1 (siap dikonsumsi)
+
+* `road_network.graphml` (UTM): node `x`, `y`, `elevation`; edge `length`, `grade`, `grade_abs`; atribut graf `has_dem`.
+* `households.parquet` (UTM): `building_id`, `est_occupants`, `street_node` (node graf hasil snap), `snap_distance_m`, `isolated`, `geometry` (titik).
+* `tps.parquet` (UTM): `tps_id`, `capacity_kg`, `pickup_interval`, kolom metadata TPS, `street_node`, `snap_distance_m`, `isolated`, `geometry`.
+* `river.parquet` (UTM): `river_id`, `segment_id`, `segment_seq`, `length_m`, `elev_start`, `elev_end`, `slope`, `geometry` (`LineString`). `slope` mengikuti arah geometri (belum tentu hulu→hilir).
+* `run_metadata.json`: `has_dem` untuk memutuskan apakah layer bottleneck aktif.
 
 ### Tugas
 
 1. **Spatial Clustering Fallback (`clustering.py`)**
    * Jika `len(households) > 5000`, gabungkan rumah berdekatan dalam radius $25\text{ m}$ menjadi *Super-Agent* dengan atribut `weight`.
+   * Catatan pilot: Kedaton (559) & Jagabaya II (2.629) berada di bawah ambang; clustering diuji pada AOI kota (146.249 household) atau unit test.
 2. **Perhitungan Jarak Efektif Berbobot Tanjakan (`network_analysis.py`)**
    * Untuk setiap ruas jalan (*edge*) $e$, hitung bobot jarak efektif:
      $$L_{\text{eff}}(e) = L_e \cdot \left(1 + \beta \cdot \max(0, \text{grade}_e)\right)$$
      *(Jalan menanjak diberi penalti $\beta$, jalan menurun tetap menggunakan panjang asli $L_e$).*
-   * Hitung **`d_eff_tps`** dan **`d_eff_sungai`** menggunakan *Multi-Source Dijkstra* (`nx.multi_source_dijkstra_path_length`) dengan parameter `weight='effective_length'`.
+   * Hitung **`d_eff_tps`** dan **`d_eff_sungai`** menggunakan *Multi-Source Dijkstra* (`nx.multi_source_dijkstra_path_length`) dengan parameter `weight='effective_length'`. `d_eff_sungai` diukur ke segmen sungai (garis tepi untuk sungai poligon) terdekat.
+   * Gunakan `street_node`/`snap_distance_m` hasil Fase 1; untuk `isolated = True`, terapkan *fallback* jarak Euclidean × 1,3 dan catat di *warning log*.
    * *Edge Case:* Jika belum ada TPS, set `d_eff_tps = float('inf')`.
 3. **Deteksi Titik Rawan Sumbatan Sungai (`bottleneck.py`)**
-   * Bagi garis sungai menjadi segmen-segmen (misal per $50\text{ meter}$).
-   * Hitung kemiringan (*river slope*) tiap segmen dari data elevasi `dem.tif` dan tentukan urutan hulu ke hilir.
-   * Tandai segmen dengan kemiringan $< \text{bottleneck\_slope\_threshold}$ (area landai/cekungan) sebagai **kandidat bottleneck**. Setelah simulasi ABM selesai, gabungkan dengan total volume sampah yang masuk di hulu/segmen tersebut untuk menghitung skor risiko sumbatan.
+   * Segmen sungai ±50 m sudah dihasilkan Fase 1 (`segment_rivers`).
+   * **Orientasikan segmen hulu→hilir** dari `elev_start`/`elev_end` (Fase 1 hanya menghitung slope mengikuti arah geometri); sambungkan antar-segmen berdasarkan kedekatan/`segment_seq` dalam satu `river_id`.
+   * Tandai segmen dengan kemiringan $< \text{bottleneck\_slope\_threshold}$ (area landai/cekungan) sebagai **kandidat bottleneck**; jika `has_dem = false` (`slope` NaN), nonaktifkan layer ini dan catat warning. Setelah simulasi ABM selesai, gabungkan dengan total volume sampah yang masuk di hulu/segmen tersebut untuk menghitung skor risiko sumbatan.
 
 ### Kriteria Verifikasi (Definition of Done)
 
@@ -216,10 +266,32 @@ river-waste-abm/
    * `test_tpb_math`, `test_no_tps_edge_case`, `test_overflow_feedback`, `test_isolated_neighbor`.
    * `test_slope_weighting`: pastikan jalan menanjak ($\text{grade} > 0$) memiliki `effective_length > length`, sedangkan jalan menurun ($\text{grade} < 0$) tetap `effective_length == length`.
    * `test_missing_dem_fallback`: pastikan pipeline tidak *crash* saat `dem.tif = None`.
+   * Test Fase 2–6 lain: clustering >5.000 agen (radius 25 m) dan `d_eff` fallback Euclidean ×1,3 untuk `isolated`, orientasi hulu→hilir segmen sungai dan *bottleneck* saat `has_dem=false`, Monte Carlo seed/agregasi.
 2. **Studi Kasus 2 Wilayah Pilot**
    * Jalankan *pipeline* penuh (termasuk DEMNAS) pada 1 area **Padat Penduduk** dan 1 area **Perumahan Teratur**, simpan hasil grafik dan peta untuk laporan akhir.
+   * **Pilot final (sudah diproses Fase 1, siap dipakai Fase 2–6):**
+     - **Area padat — Kel. Kedaton, Kec. Kedaton** (`data/raw/aoi_kedaton.geojson`, `region_name=kedaton`, `zone_type=dense`; output `data/processed_pilot_dense/`): 1,07 km²; 559 household (118 isolated / 21%); 328 node / 766 edge; 51 segmen sungai (1,928 km, 21 segmen `|slope|<1%`); 2 TPS (TPS Lapangan Sidorahayu, TPS MBK II; @4.000 kg); elevasi 96–112 m.
+     - **Area perumahan — Kel. Jagabaya II, Kec. Way Halim** (`data/raw/aoi_jagabaya_ii.geojson`, `region_name=jagabaya_ii`, `zone_type=residential`; output `data/processed_pilot_residential/`): 0,85 km²; 2.629 household (368 isolated / 14%); 251 node / 610 edge; 17 segmen sungai (451 m, 9 segmen `|slope|<1%`); 1 TPS (TPS Kali Raman; 1.000 kg default karena satuan "1 Container"); elevasi 80–84 m.
+   * Alasan pemilihan: keduanya memiliki sungai OSM, TPS eksisting, dan cakupan DEMNAS penuh. Kedaton dipilih atas Garuntang (0 TPS, 89,7% isolated), Talang (0 sungai), dan Kangkung (40,8% isolated); Jagabaya II atas Perumnas Way Kandis (0 TPS), Perumnas Way Halim (0 sungai), dan Jagabaya III (51% isolated).
+   * Catatan skala: jumlah agen kedua pilot (559 & 2.629) di bawah 5.000, sehingga *spatial clustering* belum terpaksa aktif pada pilot; clustering tetap diuji unit test dan pada AOI kota (146.249 household).
 
 ### Kriteria Verifikasi (Definition of Done)
 
 * [ ] Seluruh *unit test* (`pytest`) lulus 100%.
 * [ ] Laporan perbandingan 2 lokasi pilot (termasuk peta *bottleneck*) selesai dan tervalidasi.
+
+---
+
+## 9. Pemetaan Fase PRD v1.5 vs Implementation Plan
+
+PRD v1.5 memakai 4 fase (Minggu 1–4), sedangkan implementation plan ini memecahnya menjadi Fase 0–6:
+
+| PRD v1.5 (4 fase) | Implementation Plan (6 fase) | Status |
+| :--- | :--- | :--- |
+| **Fase 1 (Minggu 1)** — Setup, *Data Contract*, Auto-CRS, OSM, DEMNAS | Fase 0 — Setup environment & config | ✅ Selesai |
+| | Fase 1 — Data ingestion, elevasi, preprocessing pipeline | ✅ Selesai |
+| **Fase 2 (Minggu 2)** — *Spatial Network Engine* & *bottleneck* sungai | Fase 2 — Spatial network & bottleneck engine | ⬜ Belum |
+| **Fase 3 (Minggu 3)** — *ABM Engine* (`Mesa`), *overflow*, Monte Carlo | Fase 3 — ABM core engine (TPB) | ⬜ Belum |
+| | Fase 4 — Monte Carlo runner & skenario *what-if* | ⬜ Belum |
+| **Fase 4 (Minggu 4)** — Dashboard `Streamlit` + `Folium`, validasi 2 pilot, ekspor QGIS | Fase 5 — Dashboard interaktif & ekspor GIS | ⬜ Belum |
+| | Fase 6 — Testing & pengujian 2 pilot | ⬜ Belum |

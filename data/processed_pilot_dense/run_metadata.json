@@ -1,0 +1,45 @@
+{
+  "generated_at": "2026-12-21T18:21:26.660893+00:00",
+  "aoi_path": "data/raw/aoi_kedaton.geojson",
+  "utm_crs": "EPSG:32748",
+  "has_dem": true,
+  "dem_source": "data/raw/demnas_bandar_lampung.tif",
+  "counts": {
+    "graph_nodes": 328,
+    "graph_edges": 766,
+    "households": 559,
+    "isolated_households": 118,
+    "river_segments": 51,
+    "tps": 2
+  },
+  "params": {
+    "tpb_weights": {
+      "w1_attitude": 0.3,
+      "w2_norm": 0.3,
+      "w3_pbc": 0.4
+    },
+    "decision_function": {
+      "sigmoid_k": 6.0,
+      "sigmoid_theta": 0.5,
+      "dirty_river_alpha": 0.2
+    },
+    "topography": {
+      "uphill_penalty_beta": 5.0,
+      "bottleneck_slope_threshold": 0.01
+    },
+    "spatial": {
+      "neighbor_radius_m": 40.0,
+      "max_snap_distance_m": 50.0,
+      "max_agents_before_cluster": 5000,
+      "cluster_radius_m": 25.0
+    },
+    "simulation": {
+      "simulation_days": 30,
+      "monte_carlo_runs": 30,
+      "default_daily_waste_kg": 2.5,
+      "default_storage_capacity_kg": 7.5,
+      "default_tps_capacity_kg": 1000.0,
+      "default_pickup_interval_days": 2
+    }
+  }
+}
