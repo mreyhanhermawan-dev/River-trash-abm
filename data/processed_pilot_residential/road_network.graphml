@@ -3100,7 +3100,7 @@
     </edge>
     <edge source="7701072653" target="4062629197" id="0">
       <data key="d9">[824830168, 1224703931]</data>
-      <data key="d10">['residential', 'living_street']</data>
+      <data key="d10">['living_street', 'residential']</data>
       <data key="d12">False</data>
       <data key="d13">False</data>
       <data key="d14">157.40564752447284</data>
@@ -4413,7 +4413,7 @@
     </edge>
     <edge source="4062629197" target="7701072653" id="0">
       <data key="d9">[824830168, 1224703931]</data>
-      <data key="d10">['residential', 'living_street']</data>
+      <data key="d10">['living_street', 'residential']</data>
       <data key="d12">False</data>
       <data key="d13">True</data>
       <data key="d14">157.4056475244728</data>
@@ -6564,7 +6564,7 @@
     </edge>
     <edge source="10065624454" target="7648583208" id="0">
       <data key="d9">[819012168, 819012171, 819012172]</data>
-      <data key="d10">['path', 'living_street']</data>
+      <data key="d10">['living_street', 'path']</data>
       <data key="d11">['Gang Masjid', 'Gang Alga Biru']</data>
       <data key="d12">False</data>
       <data key="d13">True</data>
@@ -7406,7 +7406,7 @@
     </edge>
     <edge source="7648583208" target="10065624454" id="0">
       <data key="d9">[819012168, 819012171, 819012172]</data>
-      <data key="d10">['path', 'living_street']</data>
+      <data key="d10">['living_street', 'path']</data>
       <data key="d11">['Gang Masjid', 'Gang Alga Biru']</data>
       <data key="d12">False</data>
       <data key="d13">False</data>
@@ -7582,7 +7582,7 @@
     <edge source="7673628457" target="7673628482" id="0">
       <data key="d9">[821829616, 1130984710]</data>
       <data key="d10">residential</data>
-      <data key="d11">['Gang Perintis', 'Gang Haji Ratam']</data>
+      <data key="d11">['Gang Haji Ratam', 'Gang Perintis']</data>
       <data key="d12">False</data>
       <data key="d13">False</data>
       <data key="d14">126.67784460558042</data>
@@ -7842,7 +7842,7 @@
       <data key="d15">-0.008545204713974483</data>
       <data key="d16">0.008545204713974483</data>
     </edge>
-    <data key="d0">2026-12-22 01:06:09</data>
+    <data key="d0">2026-12-22 11:38:56</data>
     <data key="d1">OSMnx 2.2.0</data>
     <data key="d2">EPSG:32748</data>
     <data key="d3">True</data>

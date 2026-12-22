@@ -65,3 +65,21 @@ def test_river_elevation_with_flat_dem(tmp_path):
     out = sample_river_elevation(_segment(), dem)
     assert np.isfinite(out["slope"].iloc[0])
     assert abs(out["slope"].iloc[0]) < 1e-9
+
+
+def test_graph_has_dem_survives_graphml_roundtrip(tmp_path):
+    import networkx as nx
+    import osmnx as ox
+    from src.data_pipeline.elevation import attach_elevation_to_graph, graph_has_dem
+
+    G = nx.MultiDiGraph(crs="EPSG:32748")
+    G.add_node(1, x=0.0, y=0.0)
+    G.add_node(2, x=10.0, y=0.0)
+    G.add_edge(1, 2, length=10.0)
+    G = attach_elevation_to_graph(G, dem_path=None)
+
+    out = tmp_path / "no_dem.graphml"
+    ox.io.save_graphml(G, out)
+    G2 = ox.io.load_graphml(out)
+    assert graph_has_dem(G2) is False
+    assert graph_has_dem(G2, metadata={"has_dem": "False"}) is False

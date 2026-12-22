@@ -13,15 +13,15 @@ import yaml
 
 from .cleaner import keep_largest_component, rivers_to_lines, segment_rivers, snap_points_to_graph
 from .crs_utils import get_local_utm, prepare_dem, to_local_utm
-from .elevation import attach_elevation_to_graph, sample_river_elevation
+from .elevation import attach_elevation_to_graph, graph_has_dem, sample_river_elevation
 from .osm_fetcher import (
     DEFAULT_OCCUPANTS,
     configure_osm_cache,
     fetch_buildings,
     fetch_rivers,
-    fetch_road_graph,
     load_aoi,
     load_or_fetch,
+    load_or_fetch_roads,
     load_tps_layer,
 )
 from .schema import validate_layer
@@ -59,14 +59,17 @@ def run_pipeline(
 
     # 2. Graf jalan -> UTM -> komponen terbesar
     configure_osm_cache(out_dir / "osm_cache")
-    G = fetch_road_graph(aoi)
+    G = load_or_fetch_roads(raw_dir, aoi)
     G = ox.projection.project_graph(G, to_crs=utm)
     G = keep_largest_component(G)
 
     # 3. DEM opsional -> elevasi & grade
     dem_utm = None
     if dem_path is not None:
-        dem_utm = prepare_dem(dem_path, utm, out_dir / "dem_utm.tif")
+        if Path(dem_path).exists():
+            dem_utm = prepare_dem(dem_path, utm, out_dir / "dem_utm.tif")
+        else:
+            logger.warning("File DEM tidak ditemukan (%s) -> fallback medan datar", dem_path)
     G = attach_elevation_to_graph(G, dem_utm)
 
     # 4. Bangunan -> snap
@@ -94,7 +97,8 @@ def run_pipeline(
     rivers_utm = rivers_utm[~rivers_utm.geometry.is_empty & rivers_utm.geometry.notna()]
     rivers_utm = rivers_utm.explode(index_parts=False).reset_index(drop=True)
     river_lines = rivers_to_lines(rivers_utm)
-    river_segments = segment_rivers(river_lines, step_m=river_step_m)
+    min_seg_m = min(float(params["spatial"].get("min_river_segment_m", 5.0)), float(river_step_m))
+    river_segments = segment_rivers(river_lines, step_m=river_step_m, min_segment_length_m=min_seg_m)
     river_segments = sample_river_elevation(river_segments, dem_utm)
 
     # 6. TPS (opsional)
@@ -118,8 +122,8 @@ def run_pipeline(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "aoi_path": str(aoi_path),
         "utm_crs": utm.to_string(),
-        "has_dem": bool(G.graph.get("has_dem", False)),
-        "dem_source": str(dem_path) if dem_path else None,
+        "has_dem": graph_has_dem(G),
+        "dem_source": str(dem_path) if dem_utm is not None else None,
         "counts": {
             "graph_nodes": G.number_of_nodes(),
             "graph_edges": G.number_of_edges(),
@@ -127,6 +131,7 @@ def run_pipeline(
             "isolated_households": int(households["isolated"].sum()),
             "river_segments": len(river_segments),
             "tps": len(tps),
+            "isolated_tps": int(tps["isolated"].sum()) if len(tps) else 0,
         },
         "params": params,
     }

@@ -1,4 +1,4 @@
-"""Validasi data contract input (PRD v1.4 bagian 4.2)."""
+"""Validasi data contract input (PRD v1.5 bagian 4.2)."""
 from __future__ import annotations
 
 import geopandas as gpd

@@ -45,30 +45,56 @@ def rivers_to_lines(rivers: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return g.set_geometry("geometry").set_crs(rivers.crs, allow_override=True)
 
 
-def segment_rivers(lines: gpd.GeoDataFrame, step_m: float = 50.0) -> gpd.GeoDataFrame:
-    """Potong tiap garis sungai per ±step_m meter."""
+def segment_rivers(
+    lines: gpd.GeoDataFrame,
+    step_m: float = 50.0,
+    min_segment_length_m: float = 5.0,
+) -> gpd.GeoDataFrame:
+    """Potong tiap garis sungai per ±step_m meter dengan segment_id unik per part."""
     rows = []
+    part_counters: dict[str, int] = {}
+    has_name = "river_name" in lines.columns
+    has_type = "water_type" in lines.columns
+
     for _, row in lines.iterrows():
         line = row.geometry
-        if line is None or line.is_empty or line.length == 0:
+        if line is None or line.is_empty or line.length < min_segment_length_m:
             continue
+        rid = str(row["river_id"])
+        part_idx = part_counters.get(rid, 0)
+        part_counters[rid] = part_idx + 1
+
         n = max(1, int(np.ceil(line.length / step_m)))
         cuts = np.linspace(0.0, line.length, n + 1)
+        seq = 0
         for i in range(n):
             seg = substring(line, cuts[i], cuts[i + 1])
             if seg.is_empty or seg.length == 0:
                 continue
-            rows.append({
-                "river_id": row["river_id"],
-                "segment_id": f"{row['river_id']}_{i:04d}",
-                "segment_seq": i,
-                "geometry": seg,
+            item = {
+                "river_id": rid,
+                "part_id": part_idx,
+                "segment_id": f"{rid}_p{part_idx:02d}_{seq:04d}",
+                "segment_seq": seq,
                 "length_m": float(seg.length),
-            })
-    cols = ["river_id", "segment_id", "segment_seq", "length_m", "geometry"]
+                "geometry": seg,
+            }
+            if has_name:
+                item["river_name"] = "" if pd.isna(row["river_name"]) else str(row["river_name"])
+            if has_type:
+                item["water_type"] = "" if pd.isna(row["water_type"]) else str(row["water_type"])
+            rows.append(item)
+            seq += 1
+
+    cols = ["river_id", "part_id", "segment_id", "segment_seq", "length_m"]
+    if has_name:
+        cols.append("river_name")
+    if has_type:
+        cols.append("water_type")
+    cols.append("geometry")
     if not rows:
         return gpd.GeoDataFrame(columns=cols, geometry="geometry", crs=lines.crs)
-    return gpd.GeoDataFrame(rows, geometry="geometry", crs=lines.crs)
+    return gpd.GeoDataFrame(rows, geometry="geometry", crs=lines.crs)[cols]
 
 
 def snap_points_to_graph(points: gpd.GeoDataFrame, G, max_snap_distance_m: float, id_col: str) -> gpd.GeoDataFrame:

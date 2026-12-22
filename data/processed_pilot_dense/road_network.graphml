@@ -2995,7 +2995,7 @@
     <edge source="9510149141" target="11182809284" id="0">
       <data key="d10">[923593987, 826833630]</data>
       <data key="d11">primary</data>
-      <data key="d12">['Jalan Sultan Agung', 'Jalan Teuku Umar']</data>
+      <data key="d12">['Jalan Teuku Umar', 'Jalan Sultan Agung']</data>
       <data key="d13">False</data>
       <data key="d14">False</data>
       <data key="d15">236.0019750487802</data>
@@ -3147,7 +3147,7 @@
     </edge>
     <edge source="5093828807" target="4066010268" id="0">
       <data key="d10">[404318419, 523174395]</data>
-      <data key="d11">['path', 'residential']</data>
+      <data key="d11">['residential', 'path']</data>
       <data key="d12">Jalan Abdullan 6</data>
       <data key="d13">False</data>
       <data key="d14">False</data>
@@ -4027,7 +4027,7 @@
     </edge>
     <edge source="1937586568" target="5093828810" id="0">
       <data key="d10">[523174397, 523174398]</data>
-      <data key="d11">['living_street', 'path']</data>
+      <data key="d11">['path', 'living_street']</data>
       <data key="d13">False</data>
       <data key="d14">False</data>
       <data key="d15">104.55422863340772</data>
@@ -4179,7 +4179,7 @@
     </edge>
     <edge source="5093828810" target="1937586568" id="0">
       <data key="d10">[523174397, 523174398]</data>
-      <data key="d11">['living_street', 'path']</data>
+      <data key="d11">['path', 'living_street']</data>
       <data key="d13">False</data>
       <data key="d14">True</data>
       <data key="d15">104.55422863340772</data>
@@ -4305,7 +4305,7 @@
     </edge>
     <edge source="1937586598" target="1937586626" id="0">
       <data key="d10">[1320728300, 183386511]</data>
-      <data key="d11">['living_street', 'residential']</data>
+      <data key="d11">['residential', 'living_street']</data>
       <data key="d12">Gang Mawar</data>
       <data key="d13">False</data>
       <data key="d14">False</data>
@@ -4377,7 +4377,7 @@
     </edge>
     <edge source="1937586626" target="1937586598" id="0">
       <data key="d10">[1320728300, 183386511]</data>
-      <data key="d11">['living_street', 'residential']</data>
+      <data key="d11">['residential', 'living_street']</data>
       <data key="d12">Gang Mawar</data>
       <data key="d13">False</data>
       <data key="d14">True</data>
@@ -4451,7 +4451,7 @@
     </edge>
     <edge source="1937586633" target="4066010271" id="0">
       <data key="d10">[523174400, 404318438]</data>
-      <data key="d11">['path', 'residential']</data>
+      <data key="d11">['residential', 'path']</data>
       <data key="d13">False</data>
       <data key="d14">[False, True]</data>
       <data key="d15">151.966618969824</data>
@@ -4493,7 +4493,7 @@
     </edge>
     <edge source="4066010271" target="1937586633" id="0">
       <data key="d10">[523174400, 404318438]</data>
-      <data key="d11">['path', 'residential']</data>
+      <data key="d11">['residential', 'path']</data>
       <data key="d13">False</data>
       <data key="d14">[False, True]</data>
       <data key="d15">151.96661896982397</data>
@@ -5161,7 +5161,7 @@
     </edge>
     <edge source="4066010268" target="5093828807" id="0">
       <data key="d10">[523174395, 404318419]</data>
-      <data key="d11">['path', 'residential']</data>
+      <data key="d11">['residential', 'path']</data>
       <data key="d12">Jalan Abdullan 6</data>
       <data key="d13">False</data>
       <data key="d14">True</data>
@@ -6147,7 +6147,7 @@
     </edge>
     <edge source="4586747323" target="5904058180" id="0">
       <data key="d10">[625291072, 1032904709, 625291063, 625291068, 625291070]</data>
-      <data key="d11">['footway', 'residential']</data>
+      <data key="d11">['residential', 'footway']</data>
       <data key="d13">False</data>
       <data key="d14">True</data>
       <data key="d15">104.60251947203326</data>
@@ -6214,7 +6214,7 @@
     </edge>
     <edge source="5874423244" target="6128901833" id="0">
       <data key="d10">[621843568, 1132580700, 1132580701]</data>
-      <data key="d11">['living_street', 'residential']</data>
+      <data key="d11">['residential', 'living_street']</data>
       <data key="d12">Gang Tangkil</data>
       <data key="d13">False</data>
       <data key="d14">False</data>
@@ -6235,7 +6235,7 @@
     </edge>
     <edge source="5904058180" target="4586747323" id="0">
       <data key="d10">[625291072, 1032904709, 625291063, 625291068, 625291070]</data>
-      <data key="d11">['footway', 'residential']</data>
+      <data key="d11">['residential', 'footway']</data>
       <data key="d13">False</data>
       <data key="d14">False</data>
       <data key="d15">104.60251947203328</data>
@@ -6473,7 +6473,7 @@
     </edge>
     <edge source="6128901833" target="5874423244" id="0">
       <data key="d10">[621843568, 1132580700, 1132580701]</data>
-      <data key="d11">['living_street', 'residential']</data>
+      <data key="d11">['residential', 'living_street']</data>
       <data key="d12">Gang Tangkil</data>
       <data key="d13">False</data>
       <data key="d14">True</data>
@@ -7201,7 +7201,7 @@
     </edge>
     <edge source="6128723642" target="7680053272" id="0">
       <data key="d10">[892512624, 653975167]</data>
-      <data key="d11">['living_street', 'residential']</data>
+      <data key="d11">['residential', 'living_street']</data>
       <data key="d12">Jalan Sultan Haji 2</data>
       <data key="d13">False</data>
       <data key="d14">[False, True]</data>
@@ -7567,7 +7567,7 @@
     </edge>
     <edge source="7680053272" target="6128723642" id="0">
       <data key="d10">[892512624, 653975167]</data>
-      <data key="d11">['living_street', 'residential']</data>
+      <data key="d11">['residential', 'living_street']</data>
       <data key="d12">Jalan Sultan Haji 2</data>
       <data key="d13">False</data>
       <data key="d14">[False, True]</data>
@@ -9197,7 +9197,7 @@
     <edge source="11182809284" target="9510149141" id="0">
       <data key="d10">[923593987, 826833630]</data>
       <data key="d11">primary</data>
-      <data key="d12">['Jalan Sultan Agung', 'Jalan Teuku Umar']</data>
+      <data key="d12">['Jalan Teuku Umar', 'Jalan Sultan Agung']</data>
       <data key="d13">False</data>
       <data key="d14">True</data>
       <data key="d15">236.00197504878025</data>
@@ -9758,7 +9758,7 @@
       <data key="d16">0.007811644043908127</data>
       <data key="d17">0.007811644043908127</data>
     </edge>
-    <data key="d0">2026-12-22 01:21:17</data>
+    <data key="d0">2026-12-22 11:38:35</data>
     <data key="d1">OSMnx 2.2.0</data>
     <data key="d2">EPSG:32748</data>
     <data key="d3">True</data>

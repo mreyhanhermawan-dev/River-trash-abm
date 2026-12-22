@@ -28,6 +28,7 @@ RIVER_TAGS = {
     "waterway": ["river", "stream", "canal", "riverbank"],
     "natural": "water",
 }
+LINEAR_WATERWAYS = {"river", "stream", "canal"}
 # Overpass membatasi ukuran respons; query area besar dipecah per grid.
 FETCH_MAX_AREA_KM2 = 25.0
 FETCH_MIN_AREA_KM2 = 2.0
@@ -66,6 +67,8 @@ def _polygon_of(aoi_wgs84: gpd.GeoDataFrame):
     polys = [g for g in getattr(geom, "geoms", [geom]) if g.geom_type == "Polygon"]
     if not polys:
         raise ValueError("AOI tidak mengandung Polygon")
+    if len(polys) > 1:
+        logger.warning("AOI MultiPolygon (%d bagian); query OSM memakai poligon terbesar", len(polys))
     return max(polys, key=lambda p: p.area)
 
 
@@ -157,9 +160,87 @@ def _fetch_features_chunked(poly, tags: dict, max_area_km2: float = FETCH_MAX_AR
     return raw[~raw.index.duplicated(keep="first")]
 
 
-def fetch_road_graph(aoi_wgs84, network_type: str = "walk"):
+def _fetch_road_graph_once(poly, network_type: str = "walk", max_retries: int = 3):
+    import networkx as nx
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            return ox.graph.graph_from_polygon(poly, network_type=network_type)
+        except InsufficientResponseError:
+            return nx.MultiDiGraph(crs="EPSG:4326")
+        except (requests.exceptions.RequestException, ResponseStatusCodeError, TimeoutError, OSError) as exc:
+            if "429" in str(exc):
+                raise
+            if attempt < max_retries:
+                logger.warning("Fetch jalan gagal (percobaan %d/%d: %s) -> coba ulang", attempt, max_retries, type(exc).__name__)
+                continue
+            area = _area_km2(poly)
+            if area <= FETCH_MIN_AREA_KM2:
+                raise
+            logger.warning("Fetch jalan gagal persisten (%.1f km2) -> pecah area & coba ulang", area)
+            subgraphs = [_fetch_road_graph_once(p, network_type=network_type, max_retries=1) for p in _split_in_half(poly)]
+            non_empty = [sg for sg in subgraphs if sg.number_of_nodes() > 0]
+            return nx.compose_all(non_empty) if non_empty else nx.MultiDiGraph(crs="EPSG:4326")
+
+
+def fetch_road_graph(aoi_wgs84, network_type: str = "walk", max_retries: int = 3):
     logger.info("Mengambil jaringan jalan (OSM, network_type=%s)...", network_type)
-    return ox.graph.graph_from_polygon(_polygon_of(aoi_wgs84), network_type=network_type)
+    return _fetch_road_graph_once(_polygon_of(aoi_wgs84), network_type=network_type, max_retries=max_retries)
+
+
+def load_or_fetch_roads(raw_dir, aoi_wgs84, network_type: str = "walk"):
+    """Pakai data/raw/roads.(geojson|gpkg|shp) jika ada (dipotong ke AOI, diasumsikan sudah noded di persimpangan); kalau tidak, fetch dari OSM."""
+    import networkx as nx
+
+    local = _find_local_vector(raw_dir, "roads")
+    if local is None:
+        return fetch_road_graph(aoi_wgs84, network_type=network_type)
+
+    logger.info("Memakai jaringan jalan lokal: %s", local)
+    g = gpd.read_file(local)
+    if g.crs is None:
+        g = g.set_crs(4326)
+    g = g.to_crs(4326)
+    validate_layer(g, "roads")
+
+    aoi_geom = aoi_wgs84.to_crs(4326).geometry.union_all()
+    n_before = len(g)
+    g = g[g.geometry.notna() & g.geometry.intersects(aoi_geom)].copy()
+    if len(g) != n_before:
+        logger.info("Jalan lokal di luar AOI dibuang: %d -> %d", n_before, len(g))
+    g = g[g.geometry.geom_type.isin(["LineString", "MultiLineString"])].copy()
+    if g.empty:
+        return nx.MultiDiGraph(crs="EPSG:4326")
+
+    # Potong geometri yang melintasi batas AOI, lalu pecah MultiLineString menjadi bagian garis.
+    g["geometry"] = g.geometry.intersection(aoi_geom)
+    g = g[g.geometry.notna() & ~g.geometry.is_empty].copy()
+    g = g.explode(index_parts=False).reset_index(drop=True)
+    g = g[g.geometry.geom_type == "LineString"].copy()
+    if g.empty:
+        return nx.MultiDiGraph(crs="EPSG:4326")
+
+    # Panjang edge dihitung dari geometri hasil clipping dalam UTM lokal (meter).
+    utm_crs = g.estimate_utm_crs()
+    g["length_m"] = g.geometry.to_crs(utm_crs).length.astype(float)
+
+    G = nx.MultiDiGraph(crs="EPSG:4326")
+    for _, row in g.iterrows():
+        geom = row.geometry
+        if geom is None or geom.is_empty:
+            continue
+        lines = list(geom.geoms) if geom.geom_type == "MultiLineString" else [geom]
+        for ls in lines:
+            coords = list(ls.coords)
+            if len(coords) < 2:
+                continue
+            u, v = (round(coords[0][0], 7), round(coords[0][1], 7)), (round(coords[-1][0], 7), round(coords[-1][1], 7))
+            G.add_node(u, x=coords[0][0], y=coords[0][1])
+            G.add_node(v, x=coords[-1][0], y=coords[-1][1])
+            length = float(row["length_m"])
+            G.add_edge(u, v, road_id=str(row["road_id"]), highway=str(row["highway"]), length=length)
+            G.add_edge(v, u, road_id=str(row["road_id"]), highway=str(row["highway"]), length=length)
+    return G
 
 
 def fetch_buildings(aoi_wgs84, default_occupants: int = DEFAULT_OCCUPANTS) -> gpd.GeoDataFrame:
@@ -211,7 +292,7 @@ def fetch_rivers(aoi_wgs84) -> gpd.GeoDataFrame:
     if g.empty:
         logger.warning("OSM tidak mengembalikan sungai untuk AOI ini")
         return gpd.GeoDataFrame(
-            {"river_id": pd.Series(dtype="str"), "river_name": pd.Series(dtype="str")},
+            {"river_id": pd.Series(dtype="str"), "river_name": pd.Series(dtype="str"), "water_type": pd.Series(dtype="str")},
             geometry=gpd.GeoSeries([], crs=4326), crs=4326,
         )
 
@@ -221,19 +302,37 @@ def fetch_rivers(aoi_wgs84) -> gpd.GeoDataFrame:
         & g.geometry.geom_type.isin(["LineString", "MultiLineString", "Polygon", "MultiPolygon"])
     ].copy()
     ids = g["id"].astype(str) if "id" in g.columns else pd.Series([f"r{i}" for i in range(len(g))], index=g.index)
-    names = g["name"].astype(str) if "name" in g.columns else pd.Series([""] * len(g), index=g.index)
+    names = g["name"].fillna("").astype(str) if "name" in g.columns else pd.Series([""] * len(g), index=g.index)
+    if "waterway" in g.columns:
+        wtype = g["waterway"].apply(
+            lambda v: str(v) if pd.notna(v) and str(v) in LINEAR_WATERWAYS else "water"
+        )
+    elif "natural" in g.columns:
+        wtype = pd.Series(["water"] * len(g), index=g.index)
+    else:
+        wtype = pd.Series(["river"] * len(g), index=g.index)
     out = gpd.GeoDataFrame(
-        {"river_id": ids.values, "river_name": names.values},
+        {"river_id": ids.values, "river_name": names.values, "water_type": wtype.values},
         geometry=gpd.GeoSeries(g.geometry.values), crs=4326,
     )
     logger.info("Ditemukan %d fitur sungai/badan air", len(out))
     return out
 
 
+def _find_local_vector(raw_dir, stem: str) -> Path | None:
+    """Cari file vektor lokal dengan urutan prioritas: .geojson, .gpkg, .shp."""
+    base = Path(raw_dir)
+    for ext in (".geojson", ".gpkg", ".shp"):
+        candidate = base / f"{stem}{ext}"
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def load_or_fetch(layer: str, raw_dir, aoi_wgs84, fetch_fn) -> gpd.GeoDataFrame:
-    """Pakai data/raw/<layer>.geojson jika ada; kalau tidak, fetch dari OSM."""
-    local = Path(raw_dir) / f"{layer}.geojson"
-    if local.exists():
+    """Pakai data/raw/<layer>.(geojson|gpkg|shp) jika ada; kalau tidak, fetch dari OSM."""
+    local = _find_local_vector(raw_dir, layer)
+    if local is not None:
         logger.info("Memakai file lokal: %s", local)
         g = gpd.read_file(local)
         if g.crs is None:
@@ -243,8 +342,8 @@ def load_or_fetch(layer: str, raw_dir, aoi_wgs84, fetch_fn) -> gpd.GeoDataFrame:
 
 
 def load_tps_layer(raw_dir) -> gpd.GeoDataFrame:
-    local = Path(raw_dir) / "tps_points.geojson"
-    if local.exists():
+    local = _find_local_vector(raw_dir, "tps_points")
+    if local is not None:
         logger.info("Memakai file lokal: %s", local)
         g = gpd.read_file(local)
         if g.crs is None:

@@ -64,3 +64,26 @@ def test_snap_points_isolated():
     assert not bool(out.loc[0, "isolated"])
     assert bool(out.loc[1, "isolated"])
     assert out.loc[1, "snap_distance_m"] > 50.0
+
+
+def test_segment_rivers_unique_ids_and_sliver_filter():
+    import geopandas as gpd
+    from shapely.geometry import LineString
+    from src.data_pipeline.cleaner import segment_rivers
+
+    lines = gpd.GeoDataFrame(
+        {
+            "river_id": ["r1", "r1", "r1"],
+            "river_name": ["Way A", "Way A", "Way A"],
+        },
+        geometry=[
+            LineString([(0, 0), (80, 0)]),
+            LineString([(100, 0), (160, 0)]),
+            LineString([(200, 0), (202, 0)]),  # sliver < 5 m
+        ],
+        crs="EPSG:32748",
+    )
+    segs = segment_rivers(lines, step_m=50.0, min_segment_length_m=5.0)
+    assert segs["segment_id"].is_unique
+    assert set(segs["part_id"]) == {0, 1}
+    assert (segs["river_name"] == "Way A").all()

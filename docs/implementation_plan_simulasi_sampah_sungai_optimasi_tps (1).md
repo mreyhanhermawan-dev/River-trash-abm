@@ -47,7 +47,7 @@ project abm sampah/
 │   └── export/                   ⬜ Fase 5 (gis_exporter)
 ├── app/
 │   └── dashboard.py              ⬜ Fase 5 (Streamlit + Folium)
-├── tests/                        ✅ 26 test lulus (Fase 0–1; test Fase 2–6 menyusul)
+├── tests/                        ✅ 32 test lulus (Fase 0-1; test Fase 2-6 menyusul)
 ├── requirements.txt              ✅ Versi terpin
 └── README.md                     ✅ Termasuk alur data resmi Ina-Geoportal
 ```
@@ -114,7 +114,7 @@ project abm sampah/
 ### Kriteria Verifikasi (Definition of Done)
 
 * [x] `pip install -r requirements.txt` berhasil tanpa konflik dependensi (termasuk `rasterio`).
-* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 26 passed).
+* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 32 passed).
 
 ## 3. Fase 1: Data Ingestion, Elevasi (DEMNAS), & Preprocessing Pipeline ✅ SELESAI
 
@@ -132,8 +132,8 @@ project abm sampah/
    * `prepare_dem(dem_path, utm, out_path)` memvalidasi CRS raster, mengisi `NoData` dari piksel valid terdekat, me-reproject ke UTM, dan menulis `data/processed/dem_utm.tif` (atau `<out-dir>/dem_utm.tif`).
 3. **Ekstraksi Data Spasial (`osm_fetcher.py`)**
    * `load_aoi`: membaca & memvalidasi AOI; jika file tidak ada memberi pesan berisi daftar `aoi*.geojson` yang tersedia.
-   * `load_or_fetch(layer, raw_dir, aoi, fetch_fn)`: memprioritaskan `data/raw/<layer>.geojson`; jika tidak ada, fetch OSM.
-   * `fetch_road_graph`: `ox.graph.graph_from_polygon(polygon, network_type='walk')`; poligon AOI yang multipart memakai bagian terbesar (`_polygon_of`).
+   * `load_or_fetch(layer, raw_dir, aoi, fetch_fn)`: memprioritaskan `data/raw/<layer>.(geojson|gpkg|shp)`; jika tidak ada, fetch OSM.
+   * `load_or_fetch_roads` / `fetch_road_graph`: memprioritaskan `roads.(geojson|gpkg|shp)` lokal (dipotong ke AOI, diasumsikan sudah *noded*), atau fetch `ox.graph.graph_from_polygon(polygon, network_type='walk')` dengan retry & fallback `_split_in_half` + `nx.compose_all`; poligon AOI yang multipart memakai bagian terbesar (`_polygon_of`) dengan warning log.
    * `fetch_buildings`: tag `{'building': True}`, poligon → titik representatif, kolom `building_id`, `est_occupants` (default 4).
    * `fetch_rivers`: tag `waterway=river|stream|canal|riverbank` + `natural=water`.
    * **Ketahanan Overpass:** `_split_polygon` memecah area menjadi grid dengan luas sel ≤25 km²; `_fetch_features_once` memecah lagi ke sub-grid bila timeout/HTTP 413; hasil digabung dan dideduplikasi. Cache OSMnx di `<out-dir>/osm_cache`; endpoint mirror diatur via `OSM_OVERPASS_URL` (default `https://overpass.openstreetmap.fr/api`), `requests_timeout=120`.
@@ -144,11 +144,11 @@ project abm sampah/
 5. **Data Cleaning & Edge Cases (`cleaner.py`)**
    * **Disconnected Graph:** `keep_largest_component` mengambil komponen terlemah-terhubung terbesar (`weakly_connected_components`).
    * **Snapping:** `snap_points_to_graph` menghubungkan titik bangunan & TPS ke node jalan terdekat (`ox.distance.nearest_nodes`), mencatat `street_node`, `snap_distance_m`, dan `isolated = snap_distance_m > max_snap_distance_m` (default 50 m). Fallback Euclidean ×1,3 untuk `isolated` dipakai di Fase 2/3.
-   * **Sungai:** poligon → garis tepi (`rivers_to_lines`), lalu `segment_rivers` memotong tiap garis per ±`--river-step-m` (default 50 m) menjadi `segment_id`, `segment_seq`, `length_m`.
-   * **Clipping AOI (`pipeline.py`):** bangunan, TPS difilter dengan `intersects`; geometri sungai di-`intersection` dengan AOI lalu di-explode; seluruh layer lokal dipotong ke AOI sebelum diproses.
+   * **Sungai:** poligon → garis tepi (`rivers_to_lines`), lalu `segment_rivers` memotong tiap garis per ±`--river-step-m` (default 50 m) menjadi `part_id`, `segment_id` unik (`{river_id}_p{part_id:02d}_{seq:04d}`), `segment_seq`, `length_m`, `river_name`, `water_type`.
+   * **Clipping AOI (`pipeline.py` & `osm_fetcher.py`):** bangunan, jalan lokal, & TPS difilter dengan `intersects`; geometri sungai di-`intersection` dengan AOI lalu di-explode; seluruh layer lokal dipotong ke AOI sebelum diproses.
 6. **Orkestrator (`pipeline.py`)**
    * CLI: `python -m src.data_pipeline.pipeline --aoi ... --dem ... [--raw-dir data/raw] [--out-dir data/processed] [--river-step-m 50]`.
-   * Output: `road_network.graphml`, `households.parquet` (`building_id`, `est_occupants`, `street_node`, `snap_distance_m`, `isolated`, `geometry`), `river.parquet` (`river_id`, `segment_id`, `segment_seq`, `length_m`, `elev_start`, `elev_end`, `slope`, `geometry`), `tps.parquet`, `dem_utm.tif`, `aoi_utm.geojson`, `run_metadata.json`.
+   * Output: `road_network.graphml`, `households.parquet` (`building_id`, `est_occupants`, `street_node`, `snap_distance_m`, `isolated`, `geometry`), `river.parquet` (`river_id`, `part_id`, `segment_id`, `segment_seq`, `length_m`, `river_name`, `water_type`, `elev_start`, `elev_end`, `slope`, `geometry`), `tps.parquet`, `dem_utm.tif`, `aoi_utm.geojson`, `run_metadata.json` (mencatat `isolated_tps`).
    * `run_metadata.json` mencatat `generated_at`, `aoi_path`, `utm_crs`, `has_dem`, `dem_source`, `counts` (graph nodes/edges, households, isolated, river segments, tps), dan `params`.
 
 ### Bukti Output Aktual
@@ -156,15 +156,15 @@ project abm sampah/
 | Run | AOI | Household | Graf (node/edge) | Segmen sungai | TPS | Catatan |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
 | Kota + DEMNAS | `data/raw/aoi_bandar_lampung.geojson` | 146.249 (23.977 isolated) | 30.644 / 77.184 | 1.309 (63,51 km) | 75 | `has_dem=true`, elevasi node −1,2 s.d. 505,2 m; mean `|grade|` 0,0285; 525 segmen `|slope|<0,01` |
-| Pilot padat | `data/raw/aoi_kedaton.geojson` | 559 (118 isolated) | 328 / 766 | 51 (1,928 km) | 2 | `data/processed_pilot_dense/` |
-| Pilot perumahan | `data/raw/aoi_jagabaya_ii.geojson` | 2.629 (368 isolated) | 251 / 610 | 17 (451 m) | 1 | `data/processed_pilot_residential/` |
+| Pilot padat | `data/raw/aoi_kedaton.geojson` | 559 (118 isolated) | 328 / 766 | 49 (1,924 km) | 2 | `data/processed_pilot_dense/` |
+| Pilot perumahan | `data/raw/aoi_jagabaya_ii.geojson` | 2.629 (368 isolated) | 251 / 610 | 13 (439 m) | 1 | `data/processed_pilot_residential/` |
 | Tanpa DEM | `data/raw/aoi_uji_kecil.geojson` | 358 | 34 / 72 | 0 | 0 | `has_dem=false`; seluruh 72 edge `grade=0.0`; `data/processed_tanpa_dem/` |
 
 ### Kriteria Verifikasi (Definition of Done)
 
 * [x] Memasukkan `aoi.geojson` + `dem.tif` berhasil menghasilkan `road_network.graphml` (dengan atribut `elevation` dan `grade`), `households.parquet`, dan `river.parquet` di `data/processed/`. **Bukti:** run kota + 2 pilot di tabel atas; `river.parquet` 1.309 segmen tanpa `NaN` pada `slope`; `run_metadata.json` `has_dem: true`.
 * [x] Jika `dem.tif` tidak diberikan, sistem tetap berjalan lancar dengan `grade = 0.0`. **Bukti:** `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, `dem_source: null`, 72 edge dengan nilai unik `grade = 0.0`.
-* [x] Test unit Fase 0–1 lulus: `pytest -q` → **26 passed** (`test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`).
+* [x] Test unit Fase 0-1 lulus: `pytest -q` → **32 passed** (`test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`; termasuk test clipping geometri `roads` lokal yang melintasi AOI, klasifikasi `water_type`, dan retry fetch graf jalan).
 
 ## 4. Fase 2: Spatial Network & Bottleneck Engine ⬜ BELUM
 
@@ -175,7 +175,7 @@ project abm sampah/
 * `road_network.graphml` (UTM): node `x`, `y`, `elevation`; edge `length`, `grade`, `grade_abs`; atribut graf `has_dem`.
 * `households.parquet` (UTM): `building_id`, `est_occupants`, `street_node` (node graf hasil snap), `snap_distance_m`, `isolated`, `geometry` (titik).
 * `tps.parquet` (UTM): `tps_id`, `capacity_kg`, `pickup_interval`, kolom metadata TPS, `street_node`, `snap_distance_m`, `isolated`, `geometry`.
-* `river.parquet` (UTM): `river_id`, `segment_id`, `segment_seq`, `length_m`, `elev_start`, `elev_end`, `slope`, `geometry` (`LineString`). `slope` mengikuti arah geometri (belum tentu hulu→hilir).
+* `river.parquet` (UTM): `river_id`, `part_id`, `segment_id`, `segment_seq`, `length_m`, `river_name`, `water_type`, `elev_start`, `elev_end`, `slope`, `geometry` (`LineString`). `slope` mengikuti arah geometri (belum tentu hulu→hilir).
 * `run_metadata.json`: `has_dem` untuk memutuskan apakah layer bottleneck aktif.
 
 ### Tugas
@@ -187,13 +187,13 @@ project abm sampah/
    * Untuk setiap ruas jalan (*edge*) $e$, hitung bobot jarak efektif:
      $$L_{\text{eff}}(e) = L_e \cdot \left(1 + \beta \cdot \max(0, \text{grade}_e)\right)$$
      *(Jalan menanjak diberi penalti $\beta$, jalan menurun tetap menggunakan panjang asli $L_e$).*
-   * Hitung **`d_eff_tps`** dan **`d_eff_sungai`** menggunakan *Multi-Source Dijkstra* (`nx.multi_source_dijkstra_path_length`) dengan parameter `weight='effective_length'`. `d_eff_sungai` diukur ke segmen sungai (garis tepi untuk sungai poligon) terdekat.
-   * Gunakan `street_node`/`snap_distance_m` hasil Fase 1; untuk `isolated = True`, terapkan *fallback* jarak Euclidean × 1,3 dan catat di *warning log*.
+   * Hitung **`d_eff_tps`** dan **`d_eff_sungai`** menggunakan *Multi-Source Dijkstra* (`nx.multi_source_dijkstra` pada **`G.reverse(copy=False)`**) dengan `weight='effective_length'` agar arah bobot sesuai perjalanan **rumah → TPS/sungai** (karena penalti tanjakan asimetris), sekaligus mencatat `nearest_tps_id` dan `nearest_river_segment_id`. `d_eff_sungai` diukur ke segmen sungai (garis tepi untuk sungai poligon) terdekat.
+   * Gunakan `street_node`/`snap_distance_m` hasil Fase 1; untuk `isolated = True` (termasuk 18/75 TPS kota), terapkan *fallback* jarak Euclidean × `isolated_euclidean_factor` (1,3) dari `street_node` ke titik TPS/rumah dan catat di *warning log*.
    * *Edge Case:* Jika belum ada TPS, set `d_eff_tps = float('inf')`.
 3. **Deteksi Titik Rawan Sumbatan Sungai (`bottleneck.py`)**
    * Segmen sungai ±50 m sudah dihasilkan Fase 1 (`segment_rivers`).
-   * **Orientasikan segmen hulu→hilir** dari `elev_start`/`elev_end` (Fase 1 hanya menghitung slope mengikuti arah geometri); sambungkan antar-segmen berdasarkan kedekatan/`segment_seq` dalam satu `river_id`.
-   * Tandai segmen dengan kemiringan $< \text{bottleneck\_slope\_threshold}$ (area landai/cekungan) sebagai **kandidat bottleneck**; jika `has_dem = false` (`slope` NaN), nonaktifkan layer ini dan catat warning. Setelah simulasi ABM selesai, gabungkan dengan total volume sampah yang masuk di hulu/segmen tersebut untuk menghitung skor risiko sumbatan.
+   * **Orientasikan segmen hulu→hilir** dari `elev_start`/`elev_end` (Fase 1 hanya menghitung slope mengikuti arah geometri); sambungkan antar-segmen berdasarkan `(river_id, part_id)` + kedekatan spasial, dan kecualikan badan air tertutup (`water_type == "water"`).
+   * Tandai segmen dengan `abs(slope) < bottleneck_slope_threshold` (area landai/cekungan) sebagai **kandidat bottleneck**; jika `graph_has_dem(G, metadata)` bernilai `False` (`slope` NaN), nonaktifkan layer ini dan catat warning. Setelah simulasi ABM selesai, gabungkan dengan total volume sampah yang masuk di hulu/segmen tersebut untuk menghitung skor risiko sumbatan.
 
 ### Kriteria Verifikasi (Definition of Done)
 
@@ -218,7 +218,7 @@ project abm sampah/
           * Jika $r > P_{\text{TPS}}$: buang ke sungai, tambahkan `current_waste_kg` ke akumulator segmen sungai `nearest_river_segment_id`, lalu reset `current_waste_kg = 0`.
    * **`TPSAgent` & `SanitationAgent`:** Kelola kapasitas TPS (`1.0`, `0.2`, `0.0`) dan pengosongan berkala sesuai `pickup_interval`.
 2. **Orkestrasi Model (`model.py`)**
-   * Gunakan `Mesa` `DataCollector` untuk mencatat metrik harian dan `scipy.spatial.KDTree` untuk pencarian tetangga dalam radius $40\text{ m}$.
+   * Gunakan `Mesa` 3.5+ (`self.agents.shuffle_do("step")`, bukan `RandomActivation` yang sudah dihapus di Mesa 3.x), `DataCollector` untuk metrik harian, dan `scipy.spatial.KDTree` untuk pencarian tetangga dalam radius $40\text{ m}$. Jika menggunakan *Super-Agent* (`weight > 1`), kalikan `daily_waste_kg`, `storage_capacity_kg`, `current_waste_kg`, dan voting `SN_i(t)` dengan `weight`.
 
 ### Kriteria Verifikasi (Definition of Done)
 
@@ -232,7 +232,7 @@ project abm sampah/
 ### Tugas
 
 1. **Monte Carlo Engine (`monte_carlo.py`)**
-   * Jalankan `n_runs=30` dengan `seed` berbeda secara paralel (`joblib` / `multiprocessing`), lalu agregasi nilai **Mean ($\mu$)** dan **Standard Deviation ($\sigma$)**.
+   * Jalankan `n_runs=30` dengan `seed` berbeda secara paralel (`joblib` / `multiprocessing`), lalu agregasi nilai **Mean ($\mu$)** dan **Standard Deviation ($\sigma$)**. Untuk Windows/Streamlit, benchmark `prefer="threads"` vs `loky` agar overhead spawn proses tidak melebihi waktu simulasi.
 2. **Skenario Eksperimen (`scenarios.py`)**
    * Siapkan 4 skenario standar: `S0 (Baseline)`, `S1 (Tambah TPS di hotspot rasio d_eff_tps / d_eff_sungai tertinggi)`, `S2 (Percepat Angkut)`, dan `S3 (Kombinasi + Edukasi)`.
 
@@ -247,7 +247,7 @@ project abm sampah/
 ### Tugas
 
 1. **Ekspor ke QGIS (`gis_exporter.py`)**
-   * Ekspor 3 layer siap cetak: `risk_map.geojson`, `recommended_tps.geojson`, dan `bottleneck_map.geojson`.
+   * Ekspor 3 layer siap cetak dalam `EPSG:4326`: `risk_map.geojson`, `recommended_tps.geojson`, dan `bottleneck_map.geojson`.
 2. **Streamlit Dashboard (`dashboard.py`)**
    * **Sidebar:** Upload `aoi.geojson` & `dem.tif` (opsional), *slider* bobot TPB ($w_1, w_2, w_3$), penalti tanjakan ($\beta$), kapasitas TPS, dan jadwal angkut.
    * **Main Panel:** Peta interaktif (`Folium`) dengan toggle layer *Risk Map*, *TPS Markers*, dan *River Bottleneck Segments*, grafik perbandingan skenario (`Plotly`), serta tombol unduh GeoJSON & CSV.
@@ -270,8 +270,8 @@ project abm sampah/
 2. **Studi Kasus 2 Wilayah Pilot**
    * Jalankan *pipeline* penuh (termasuk DEMNAS) pada 1 area **Padat Penduduk** dan 1 area **Perumahan Teratur**, simpan hasil grafik dan peta untuk laporan akhir.
    * **Pilot final (sudah diproses Fase 1, siap dipakai Fase 2–6):**
-     - **Area padat — Kel. Kedaton, Kec. Kedaton** (`data/raw/aoi_kedaton.geojson`, `region_name=kedaton`, `zone_type=dense`; output `data/processed_pilot_dense/`): 1,07 km²; 559 household (118 isolated / 21%); 328 node / 766 edge; 51 segmen sungai (1,928 km, 21 segmen `|slope|<1%`); 2 TPS (TPS Lapangan Sidorahayu, TPS MBK II; @4.000 kg); elevasi 96–112 m.
-     - **Area perumahan — Kel. Jagabaya II, Kec. Way Halim** (`data/raw/aoi_jagabaya_ii.geojson`, `region_name=jagabaya_ii`, `zone_type=residential`; output `data/processed_pilot_residential/`): 0,85 km²; 2.629 household (368 isolated / 14%); 251 node / 610 edge; 17 segmen sungai (451 m, 9 segmen `|slope|<1%`); 1 TPS (TPS Kali Raman; 1.000 kg default karena satuan "1 Container"); elevasi 80–84 m.
+     - **Area padat — Kel. Kedaton, Kec. Kedaton** (`data/raw/aoi_kedaton.geojson`, `region_name=kedaton`, `zone_type=dense`; output `data/processed_pilot_dense/`): 1,07 km²; 559 household (118 isolated / 21%); 328 node / 766 edge; 49 segmen sungai (1,924 km, 19 segmen `|slope|<1%`); 2 TPS (TPS Lapangan Sidorahayu, TPS MBK II; @4.000 kg); elevasi 96–112 m.
+     - **Area perumahan — Kel. Jagabaya II, Kec. Way Halim** (`data/raw/aoi_jagabaya_ii.geojson`, `region_name=jagabaya_ii`, `zone_type=residential`; output `data/processed_pilot_residential/`): 0,85 km²; 2.629 household (368 isolated / 14%); 251 node / 610 edge; 13 segmen sungai (439 m, 6 segmen `|slope|<1%`); 1 TPS (TPS Kali Raman; 1.000 kg default karena satuan "1 Container"); elevasi 80–84 m.
    * Alasan pemilihan: keduanya memiliki sungai OSM, TPS eksisting, dan cakupan DEMNAS penuh. Kedaton dipilih atas Garuntang (0 TPS, 89,7% isolated), Talang (0 sungai), dan Kangkung (40,8% isolated); Jagabaya II atas Perumnas Way Kandis (0 TPS), Perumnas Way Halim (0 sungai), dan Jagabaya III (51% isolated).
    * Catatan skala: jumlah agen kedua pilot (559 & 2.629) di bawah 5.000, sehingga *spatial clustering* belum terpaksa aktif pada pilot; clustering tetap diuji unit test dan pada AOI kota (146.249 household).
 

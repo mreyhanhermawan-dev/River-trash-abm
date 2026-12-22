@@ -15,6 +15,19 @@ from scipy.spatial import cKDTree
 logger = logging.getLogger(__name__)
 
 
+def _parse_bool(val) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("true", "1", "yes")
+
+
+def graph_has_dem(G, metadata: dict | None = None) -> bool:
+    """Baca status has_dem secara aman (GraphML/metadata bisa menyimpan bool sebagai string)."""
+    if metadata is not None and "has_dem" in metadata:
+        return _parse_bool(metadata["has_dem"])
+    return _parse_bool(G.graph.get("has_dem", False))
+
+
 def attach_elevation_to_graph(G, dem_path=None):
     """Tambah atribut `elevation` (node) & `grade` (edge). Tanpa DEM -> grade 0."""
     if dem_path is None or not Path(dem_path).exists():

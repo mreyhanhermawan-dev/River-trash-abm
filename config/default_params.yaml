@@ -1,4 +1,4 @@
-# Parameter default simulasi (lihat PRD v1.4 & Implementation Plan)
+# Parameter default simulasi (lihat PRD v1.5 & Implementation Plan)
 tpb_weights:
   w1_attitude: 0.3
   w2_norm: 0.3
@@ -18,6 +18,24 @@ spatial:
   max_snap_distance_m: 50.0
   max_agents_before_cluster: 5000
   cluster_radius_m: 25.0
+  isochrone_distances_m: [50, 100, 200]
+  isolated_euclidean_factor: 1.3
+  min_river_segment_m: 5.0
+
+attitude_by_zone:
+  dense:
+    mean: 0.45
+    std: 0.15
+  residential:
+    mean: 0.65
+    std: 0.15
+
+overflow_feedback:
+  pbc_penalty_multiplier: 0.5
+  penalty_duration_steps: 3
+
+river_pollution:
+  dirty_ref_kg_per_segment: 100.0
 
 simulation:
   simulation_days: 30

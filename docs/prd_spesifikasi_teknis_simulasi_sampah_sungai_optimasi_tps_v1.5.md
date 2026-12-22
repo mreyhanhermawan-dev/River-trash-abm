@@ -93,11 +93,11 @@ Agar *engine* simulasi tidak *error* saat berpindah lokasi, seluruh file input w
 | `aoi.geojson` | `Polygon` / `MultiPolygon` | `region_name (str)`, `zone_type (str)` | `zone_type`: `"dense"` (padat) atau `"residential"` (perumahan). Validasi via `src/data_pipeline/schema.py`. Untuk query OSM, dipakai bagian poligon terbesar. |
 | `dem.tif` | `Raster (GeoTIFF)` | Band 1: Elevasi (`float32`, meter), CRS wajib ada | Data kontur/ketinggian (DEMNAS/SRTM). Opsional (memiliki *fallback* datar). Jika CRS kosong (kasus tile DEMNAS), assign `EPSG:4326` lebih dulu. |
 | `buildings.geojson` | `Polygon` / `Point` | `building_id (str)`, `est_occupants (int)` | Opsional (override OSM). Jika `est_occupants` kosong, diisi default 4. |
-| `roads.geojson` | `LineString` | `road_id (str)`, `highway (str)`, `length_m (float)` | Kontrak tersedia di `schema.py`; pada Fase 1 graf jalan diambil dari OSM (`network_type='walk'`) dan belum membaca `roads.geojson`. |
+| `roads.geojson` | `LineString` / `MultiLineString` | `road_id (str)`, `highway (str)`, `length_m (float)` | Opsional (override OSM; mendukung `.geojson`/`.gpkg`/`.shp`). Diasumsikan sudah terpotong di persimpangan (*topologically noded*). |
 | `rivers.geojson` | `LineString` / `MultiLineString` / `Polygon` / `MultiPolygon` | `river_id (str)`, `river_name (str)` | Opsional (override OSM). Badan air target potensi pembuangan ilegal. |
 | `tps_points.geojson` | `Point` | `tps_id (str)`, `capacity_kg (float)`, `pickup_interval (int)` | Titik TPS eksisting atau kandidat skenario. Kolom tambahan (nama, jenis, kecamatan, dll.) diizinkan dan dipertahankan. |
 
-**Aturan filter ke AOI:** semua layer input lokal (`buildings.geojson`, `rivers.geojson`, `tps_points.geojson`) otomatis dipotong/difilter ke dalam geometri AOI — bangunan & TPS dengan `intersects`, sungai dengan `intersection` geometri. Ini penting agar AOI kelurahan tidak menarik seluruh TPS/sungai kota (contoh: 75 TPS kota menjadi 2 TPS di Kel. Kedaton dan 1 TPS di Kel. Jagabaya II).
+**Aturan filter ke AOI:** semua layer input lokal (`buildings`, `roads`, `rivers`, `tps_points` dalam format `.geojson`/`.gpkg`/`.shp`) otomatis dipotong/difilter ke dalam geometri AOI — bangunan & TPS dengan `intersects`, jalan & sungai dengan `intersection` geometri (jalan yang melintasi batas AOI ikut dipotong). Ini penting agar AOI kelurahan tidak menarik seluruh TPS/sungai/jalan kota (contoh: 75 TPS kota menjadi 2 TPS di Kel. Kedaton dan 1 TPS di Kel. Jagabaya II).
 
 ### 4.3 Aturan Pembersihan Data (*Preprocessing Rules*)
 
@@ -215,8 +215,8 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 
 | Pilot | Kelurahan / Kecamatan | `region_name` / `zone_type` | Luas | Household | Segmen sungai (total) | TPS eksisting | Isolated |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Area padat | Kel. Kedaton, Kec. Kedaton | `kedaton` / `dense` | 1,07 km² | 559 | 51 (1,928 km; 21 segmen landai <1%) | 2 (TPS Lapangan Sidorahayu, TPS MBK II; @4.000 kg) | 118 (21%) |
-| Area perumahan | Kel. Jagabaya II, Kec. Way Halim | `jagabaya_ii` / `residential` | 0,85 km² | 2.629 | 17 (451 m; 9 segmen landai <1%) | 1 (TPS Kali Raman; 1.000 kg default) | 368 (14%) |
+| Area padat | Kel. Kedaton, Kec. Kedaton | `kedaton` / `dense` | 1,07 km² | 559 | 49 (1,924 km; 19 segmen landai <1%) | 2 (TPS Lapangan Sidorahayu, TPS MBK II; @4.000 kg) | 118 (21%) |
+| Area perumahan | Kel. Jagabaya II, Kec. Way Halim | `jagabaya_ii` / `residential` | 0,85 km² | 2.629 | 13 (439 m; 6 segmen landai <1%) | 1 (TPS Kali Raman; 1.000 kg default) | 368 (14%) |
 
 **Alasan pemilihan:**
 
@@ -271,7 +271,7 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * [ ] **Validitas Monte Carlo:** Dashboard menampilkan hasil $\mu \pm \sigma$ dari minimal 30 kali pengulangan per skenario.
 * [ ] **Performa Terpenuhi:** 30 *runs* paralel untuk 1.000 agen selama 30 hari selesai dalam $< 30\text{ detik}$.
 
-> **Status Fase 1 (v1.5):** kriteria khusus pipeline Fase 1 sudah terpenuhi dan terverifikasi — (a) run dengan AOI + DEMNAS menghasilkan `road_network.graphml` (30.644 node / 77.184 edge dengan `elevation` & `grade`), `households.parquet` (146.249), `river.parquet` (1.309 segmen, slope valid), `tps.parquet` (75); (b) run tanpa DEM berjalan dengan `grade = 0.0`; (c) `pytest -q` → 26 passed; (d) 2 AOI pilot (Kedaton 559 household / 51 segmen / 2 TPS; Jagabaya II 2.629 / 17 / 1) berhasil diproses.
+> **Status Fase 1 (v1.5):** kriteria khusus pipeline Fase 1 sudah terpenuhi dan terverifikasi — (a) run dengan AOI + DEMNAS menghasilkan `road_network.graphml` (30.644 node / 77.184 edge dengan `elevation` & `grade`), `households.parquet` (146.249), `river.parquet` (1.309 segmen, slope valid), `tps.parquet` (75); (b) run tanpa DEM berjalan dengan `grade = 0.0`; (c) `pytest -q` → 32 passed; (d) 2 AOI pilot (Kedaton 559 household / 49 segmen / 2 TPS; Jagabaya II 2.629 / 13 / 1) berhasil diproses.
 
 ---
 
@@ -292,7 +292,7 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * Pipeline kota: `data/processed/run_metadata.json` → `has_dem: true`, `utm_crs: EPSG:32748`, 30.644 node / 77.184 edge, 146.249 household (23.977 isolated), 1.309 segmen sungai, 75 TPS; elevasi node −1,2 s.d. 505,2 m; `|grade|` rata-rata 0,0285.
 * Uji tanpa DEM: `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, 72 edge dengan `grade = 0.0`.
 * Pilot: `data/processed_pilot_dense` (Kedaton) dan `data/processed_pilot_residential` (Jagabaya II).
-* Test: `pytest -q` → 26 passed (config, schema, CRS, cleaner, elevation, Overpass chunking, persiapan DEM, pesan AOI hilang).
+* Test: `pytest -q` → 32 passed (config, schema, CRS, cleaner, elevation, Overpass chunking, persiapan DEM, pesan AOI hilang).
 
 ---
 
