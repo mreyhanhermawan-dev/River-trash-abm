@@ -1,0 +1,90 @@
+{
+  "seed": 42,
+  "zone_type": "dense",
+  "days": 30,
+  "households": 358,
+  "tps_count": 0,
+  "river_segments": 0,
+  "total_waste_generated_kg": 26850.0,
+  "total_waste_to_tps_kg": 0.0,
+  "total_waste_to_river_kg": 26850.0,
+  "total_overflow_events": 0.0,
+  "total_overflow_waste_kg": 0.0,
+  "total_tps_disposals": 0.0,
+  "total_river_disposals": 3580.0,
+  "river_disposal_share": 1.0,
+  "mean_p_tps": 0.1304380160768112,
+  "tps_utilization_mean": 0.0,
+  "tps_utilization_final": 0.0,
+  "waste_remaining_in_storage_kg": 0.0,
+  "params": {
+    "tpb_weights": {
+      "w1_attitude": 0.3,
+      "w2_norm": 0.3,
+      "w3_pbc": 0.4
+    },
+    "decision_function": {
+      "sigmoid_k": 6.0,
+      "sigmoid_theta": 0.5,
+      "dirty_river_alpha": 0.2
+    },
+    "topography": {
+      "uphill_penalty_beta": 5.0,
+      "bottleneck_slope_threshold": 0.01
+    },
+    "spatial": {
+      "neighbor_radius_m": 40.0,
+      "max_snap_distance_m": 50.0,
+      "max_agents_before_cluster": 5000,
+      "cluster_radius_m": 25.0,
+      "isochrone_distances_m": [
+        50,
+        100,
+        200
+      ],
+      "isolated_euclidean_factor": 1.3,
+      "min_river_segment_m": 5.0,
+      "norm_update_interval_days": 7
+    },
+    "attitude_by_zone": {
+      "dense": {
+        "mean": 0.45,
+        "std": 0.15
+      },
+      "residential": {
+        "mean": 0.65,
+        "std": 0.15
+      }
+    },
+    "overflow_feedback": {
+      "pbc_penalty_multiplier": 0.5,
+      "penalty_duration_steps": 3
+    },
+    "river_pollution": {
+      "dirty_ref_kg_per_segment": 100.0
+    },
+    "waste_model": {
+      "waste_per_occupant_kg": 0.625
+    },
+    "tps_status_thresholds": {
+      "near_full_ratio": 0.8,
+      "full_ratio": 1.0
+    },
+    "simulation": {
+      "simulation_days": 30,
+      "monte_carlo_runs": 30,
+      "default_daily_waste_kg": 2.5,
+      "default_storage_capacity_kg": 7.5,
+      "default_tps_capacity_kg": 1000.0,
+      "default_pickup_interval_days": 2
+    }
+  },
+  "in_dir": "data\\processed_tanpa_dem",
+  "days_requested": 30,
+  "duration_s": 0.4993,
+  "outputs": {
+    "daily": "sim_daily.parquet",
+    "households": "sim_households.parquet",
+    "river_bottleneck": "sim_river_bottleneck.parquet"
+  }
+}

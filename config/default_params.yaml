@@ -21,6 +21,7 @@ spatial:
   isochrone_distances_m: [50, 100, 200]
   isolated_euclidean_factor: 1.3
   min_river_segment_m: 5.0
+  norm_update_interval_days: 7
 
 attitude_by_zone:
   dense:
@@ -36,6 +37,14 @@ overflow_feedback:
 
 river_pollution:
   dirty_ref_kg_per_segment: 100.0
+
+waste_model:
+  # Timbulan per penghuni (kg/orang/hari); daily_waste_kg = est_occupants * nilai ini
+  waste_per_occupant_kg: 0.625
+
+tps_status_thresholds:
+  near_full_ratio: 0.8
+  full_ratio: 1.0
 
 simulation:
   simulation_days: 30

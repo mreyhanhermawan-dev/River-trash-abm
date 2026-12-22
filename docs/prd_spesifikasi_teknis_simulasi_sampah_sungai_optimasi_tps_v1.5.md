@@ -4,11 +4,11 @@
 
 **Versi:** 1.5 (Production-Ready + Integrasi Kontur/DEMNAS + Penyelarasan Implementasi Fase 1)
 
-**Status:** Fase 0-2 selesai & terverifikasi; siap lanjut Fase 3
+**Status:** Fase 0-3 selesai & terverifikasi; siap lanjut Fase 4
 
 **Arsitektur Wilayah:** Sistem Generik (*Location-Agnostic*) dengan 2 Lokasi Studi Kasus (*Pilot*) untuk Laporan
 
-> **Catatan Revisi v1.5:** Menyelaraskan PRD dengan hasil implementasi Fase 0-2: sumber data resmi Ina-Geoportal (BIG), penanganan tile DEMNAS tanpa CRS dan celah wilayah selatan, kontrak data aktual, aturan pemotongan (*clipping*) layer ke AOI, mekanisme *chunking* & cache OSM, *edge case* yang terverifikasi, penetapan 2 lokasi pilot, implementasi Spatial Network & Bottleneck Engine (termasuk pengecualian `water_type == "water"`, `DiGraph` ringan, normalisasi node, dan metadata Fase 2), serta pemetaan fase PRD terhadap implementation plan. Dokumen v1.4 tetap diarsipkan tanpa perubahan.
+> **Catatan Revisi v1.5:** Menyelaraskan PRD dengan hasil implementasi Fase 0-3: sumber data resmi Ina-Geoportal (BIG), penanganan tile DEMNAS tanpa CRS dan celah wilayah selatan, kontrak data aktual, aturan pemotongan (*clipping*) layer ke AOI, mekanisme *chunking* & cache OSM, *edge case* yang terverifikasi, penetapan 2 lokasi pilot, implementasi Spatial Network & Bottleneck Engine, implementasi ABM Core Engine (TPB, overflow feedback, akumulasi sampah sungai, guard `inf`, dan runner CLI), serta pemetaan fase PRD terhadap implementation plan. Dokumen v1.4 tetap diarsipkan tanpa perubahan.
 
 ---
 
@@ -159,6 +159,16 @@ Output tambahan di folder yang sama: `households_spatial.parquet` (`weight`, `is
 
 Keputusan desain Fase 2 yang diterapkan: (a) `water_type == "water"` dikecualikan konsisten di perhitungan `d_eff_sungai`/`nearest_river_segment_id` maupun `river_bottleneck.parquet` (Opsi A); (b) graf jalan `MultiDiGraph` diringkas menjadi `DiGraph` ringan berbobot `effective_length` minimum per pasangan node sebelum Multi-Source Dijkstra pada `G.reverse(copy=False)`; (c) `street_node` dinormalisasi untuk mendukung node `int`, `str`, dan tuple GraphML; (d) `flow_slope = (elev_down - elev_up) / length_m` dan kandidat bottleneck memakai `abs(flow_slope) < slope_threshold`; (e) tanpa DEM/TPS/sungai, jarak jaringan bernilai `inf`/`None` tanpa `NaN` dengan warning log; (f) clustering memakai greedy `cKDTree` radius 25 m dan mencatat warning bila hasil masih >5.000 Super-Agent.
 
+**Implementasi Fase 3 (aktual):** orkestrator ada di `src/simulation/run_sim.py` dan dijalankan setelah Fase 2:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.simulation.run_sim --in-dir data/processed_pilot_dense --days 30 --seed 42
+```
+
+Output tambahan di folder yang sama: `sim_daily.parquet` (`day`, `waste_to_tps_kg`, `waste_to_river_kg`, `overflow_events`, `mean_p_tps`, `river_disposal_share`, `tps_utilization_mean`, `tps_disposals`, `river_disposals`, `overflow_waste_kg`), `sim_households.parquet` (state akhir agen termasuk `attitude`, `subjective_norm`, `total_waste_to_tps_kg`, `total_waste_to_river_kg`, `overflow_count`), `sim_river_bottleneck.parquet` (`local_waste_kg`, `cumulative_waste_kg`, `bottleneck_risk_score`), dan `sim_summary.json` (parameter, seed, durasi, total kg, overflow, share sungai).
+
+Keputusan desain Fase 3 yang diterapkan: (a) `daily_waste_kg = est_occupants * waste_per_occupant_kg` (`0,625` kg/orang/hari; `est_occupants` Super-Agent sudah dijumlahkan pada clustering Fase 2) dan `storage_capacity_kg = default_storage_capacity_kg * weight`; (b) status kapasitas TPS `S_TPS(t)` memakai ambang `<80% -> 1.0`, `80-99.9% -> 0.2`, `>=100% -> 0.0`; (c) PBC memakai guard `inf`: `d_eff_tps` tak hingga -> `0.0`, `d_eff_sungai` tak hingga -> `1.0 * S_TPS`, jumlah nol -> `0.5 * S_TPS`, selain itu rasio jarak dikali `S_TPS`; penalti overflow mengalikan PBC dengan `pbc_penalty_multiplier` selama `penalty_steps_left > 0` dan `penalty_steps_left` hanya dikurangi pada siklus pembuangan (`current_waste_kg >= storage_capacity_kg`, bukan per hari); guard `TPSAgent.status_factor()` mengembalikan `0.0` bila `capacity_kg <= 0` dan `dirty_ref_kg_per_segment <= 0` memakai fallback 100 kg; (d) sigmoid mengklip eksponen ke `[-60, 60]`; (e) norma sosial diperbarui setiap `norm_update_interval_days = 7` hari dengan voting tetangga berbobot `weight`, komponen netral `0.5` bila belum ada tetangga bertindak, dan pengurangan `dirty_river_alpha * C_sungai`; (f) akumulasi sampah sungai kumulatif hulu -> hilir mengikuti `downstream_segment_id` dengan *cycle guard*; (g) KDTree tetangga radius 40 m dibangun sekali di `__init__`; (h) `bottleneck_risk_score = cumulative_waste_kg * (1.0 jika kandidat bottleneck, 0.25 jika bukan)`. Tanpa TPS/sungai/DEM, simulasi tetap berjalan tanpa `NaN` dan seluruh buangan tercatat ke sungai (segmen tidak tersedia bila tidak ada sungai).
+
 ### 5.2 *Tech Stack* Utama
 
 * **Bahasa & Lingkungan:** Python 3.10+
@@ -281,9 +291,11 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * [ ] **Validitas Monte Carlo:** Dashboard menampilkan hasil $\mu \pm \sigma$ dari minimal 30 kali pengulangan per skenario.
 * [ ] **Performa Terpenuhi:** 30 *runs* paralel untuk 1.000 agen selama 30 hari selesai dalam $< 30\text{ detik}$.
 
-> **Status Fase 1 (v1.5):** kriteria khusus pipeline Fase 1 sudah terpenuhi dan terverifikasi — (a) run dengan AOI + DEMNAS menghasilkan `road_network.graphml` (30.644 node / 77.184 edge dengan `elevation` & `grade`), `households.parquet` (146.249), `river.parquet` (1.309 segmen, slope valid), `tps.parquet` (75); (b) run tanpa DEM berjalan dengan `grade = 0.0`; (c) `pytest -q` → 41 passed; (d) 2 AOI pilot (Kedaton 559 household / 49 segmen / 2 TPS; Jagabaya II 2.629 / 13 / 1) berhasil diproses.
+> **Status Fase 1 (v1.5):** kriteria khusus pipeline Fase 1 sudah terpenuhi dan terverifikasi — (a) run dengan AOI + DEMNAS menghasilkan `road_network.graphml` (30.644 node / 77.184 edge dengan `elevation` & `grade`), `households.parquet` (146.249), `river.parquet` (1.309 segmen, slope valid), `tps.parquet` (75); (b) run tanpa DEM berjalan dengan `grade = 0.0`; (c) `pytest -q` → 47 passed; (d) 2 AOI pilot (Kedaton 559 household / 49 segmen / 2 TPS; Jagabaya II 2.629 / 13 / 1) berhasil diproses.
 
-> **Status Fase 2 (v1.5):** kriteria Fase 2 sudah terpenuhi dan terverifikasi - (a) `households_spatial.parquet` kedua pilot 0 `NaN`/`Inf` pada `d_eff_tps`/`d_eff_sungai`; (b) `river_bottleneck.parquet` 49 & 13 segmen dengan 19 & 6 kandidat bottleneck; (c) run `data/processed_tanpa_dem` menghasilkan `inf`/`None` bersih tanpa crash; (d) 205 segmen `water_type == "water"` pada AOI kota dikecualikan dan 0 `nearest_river_segment_id` merujuk ke segmen `water`; (e) durasi 0,5547 s (559 agen), 1,0011 s (2.629 agen), dan 0,0323 s (358 agen tanpa DEM); (f) `pytest -q` -> 41 passed.
+> **Status Fase 2 (v1.5):** kriteria Fase 2 sudah terpenuhi dan terverifikasi - (a) `households_spatial.parquet` kedua pilot 0 `NaN`/`Inf` pada `d_eff_tps`/`d_eff_sungai`; (b) `river_bottleneck.parquet` 49 & 13 segmen dengan 19 & 6 kandidat bottleneck; (c) run `data/processed_tanpa_dem` menghasilkan `inf`/`None` bersih tanpa crash; (d) 205 segmen `water_type == "water"` pada AOI kota dikecualikan dan 0 `nearest_river_segment_id` merujuk ke segmen `water`; (e) durasi 0,5547 s (559 agen), 1,0011 s (2.629 agen), dan 0,0323 s (358 agen tanpa DEM); (f) `pytest -q` -> 47 passed.
+
+> **Status Fase 3 (v1.5):** kriteria Fase 3 sudah terpenuhi dan terverifikasi - (a) simulasi 30 hari pilot Kedaton (559 agen) dan Jagabaya II (2.629 agen) berjalan tanpa `NaN`; (b) run `data/processed_tanpa_dem` (358 agen, 0 TPS, 0 sungai) selesai dengan PBC `0.0` dan seluruh buangan tercatat ke sungai; (c) volume sampah kumulatif per segmen sungai tersimpan di `sim_river_bottleneck.parquet` dengan *cycle guard*; (d) overflow TPS dan penalti PBC terverifikasi pada pilot Jagabaya II (4.239 kejadian overflow berbobot rumah) dan unit test, dengan penalti hanya berkurang pada siklus pembuangan; (e) durasi 0,9507 s (Kedaton), 3,5715 s (Jagabaya II), dan 0,4993 s (tanpa DEM), serta test kecepatan 1.000 agen x 30 hari < 5 detik lulus; (f) `pytest -q` -> 47 passed.
 
 ---
 
@@ -294,7 +306,7 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 | **Fase 1 (Minggu 1):** Setup repositori, *Data Contract*, Auto-CRS, penarikan OSM, dan ekstraksi elevasi DEMNAS (`rasterio` + `OSMnx`). | Fase 0 — Setup environment & config | ✅ Selesai |
 | | Fase 1 — Data ingestion, elevasi, preprocessing pipeline | ✅ Selesai |
 | **Fase 2 (Minggu 2):** *Spatial Network Engine* (bobot jarak tanjakan) dan modul deteksi *bottleneck* sungai. | Fase 2 — Spatial network & bottleneck engine | Selesai |
-| **Fase 3 (Minggu 3):** *ABM Engine* (`Mesa`), mekanisme *overflow*, dan *Monte Carlo runner* paralel. | Fase 3 — ABM core engine (TPB) | Belum |
+| **Fase 3 (Minggu 3):** *ABM Engine* (`Mesa`), mekanisme *overflow*, dan *Monte Carlo runner* paralel. | Fase 3 — ABM core engine (TPB) | Selesai |
 | | Fase 4 — Monte Carlo runner & skenario *what-if* | Belum |
 | **Fase 4 (Minggu 4):** Dashboard `Streamlit` + `Folium`, validasi 2 lokasi pilot, dan ekspor peta QGIS. | Fase 5 — Dashboard interaktif & ekspor GIS | Belum |
 | | Fase 6 — Testing & pengujian 2 pilot | Belum |
@@ -304,7 +316,7 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * Pipeline kota: `data/processed/run_metadata.json` → `has_dem: true`, `utm_crs: EPSG:32748`, 30.644 node / 77.184 edge, 146.249 household (23.977 isolated), 1.309 segmen sungai, 75 TPS; elevasi node −1,2 s.d. 505,2 m; `|grade|` rata-rata 0,0285.
 * Uji tanpa DEM: `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, 72 edge dengan `grade = 0.0`.
 * Pilot: `data/processed_pilot_dense` (Kedaton) dan `data/processed_pilot_residential` (Jagabaya II).
-* Test: `pytest -q` -> 41 passed (config, schema, CRS, cleaner, elevation, Overpass chunking, persiapan DEM, pesan AOI hilang, serta test Fase 2 di `tests/test_spatial.py`).
+* Test: `pytest -q` -> 47 passed (config, schema, CRS, cleaner, elevation, Overpass chunking, persiapan DEM, pesan AOI hilang, test Fase 2 di `tests/test_spatial.py`, serta test Fase 3 di `tests/test_abm.py`).
 
 **Bukti penyelesaian Fase 2:**
 
@@ -313,6 +325,14 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * Tanpa DEM (`data/processed_tanpa_dem`): 358 agen, `d_eff_tps`/`d_eff_sungai` = `inf` dan `nearest_*` = `null`, 0 kandidat bottleneck, durasi 0,0323 s.
 * AOI kota (`data/processed`): 146.249 -> 44.440 Super-Agent (warning masih >5.000 tercatat), 205 segmen `water` dikecualikan, 0 referensi ke segmen `water`, 411 kandidat bottleneck.
 * Test Fase 2: `tests/test_spatial.py` (9 test tambahan) mencakup slope/parallel edge, tie-breaker, edge case kosong, isolated offset, clustering, bottleneck flat/terbalik/water-only, dan normalisasi node.
+
+**Bukti penyelesaian Fase 3:**
+
+* Pilot Kedaton (`data/processed_pilot_dense`, 30 hari, seed 42): 559 agen; 14.205 kg ke TPS dan 27.720 kg ke sungai (66,1% *river disposal share*); 0 overflow; `mean_p_tps` 0,3430; durasi 0,9507 s; 49 segmen sungai dengan `local_waste_kg`/`cumulative_waste_kg`/`bottleneck_risk_score` terisi.
+* Pilot Jagabaya II (`data/processed_pilot_residential`, 30 hari, seed 42): 2.629 agen; 9.975 kg ke TPS dan 187.200 kg ke sungai (94,9%); 4.239 kejadian overflow berbobot rumah (konsisten dengan kapasitas TPS Kali Raman 1.000 kg vs timbulan 6.572,5 kg/hari); `mean_p_tps` 0,2814; durasi 3,5715 s.
+* Tanpa DEM (`data/processed_tanpa_dem`, 30 hari, seed 42): 358 agen; 0 TPS, 0 segmen sungai; 26.850 kg tercatat ke sungai (100%); 0 overflow; tidak ada `NaN`/crash; durasi 0,4993 s.
+* Unit test Fase 3 (`tests/test_abm.py`, 6 test): matematika TPB & batas sigmoid (termasuk guard `capacity_kg <= 0` dan `dirty_ref_kg_per_segment <= 0`), edge case tanpa TPS/sungai (`inf`), overflow feedback (termasuk penalti hanya berkurang pada siklus pembuangan), tetangga terisolasi & bobot Super-Agent, akumulasi sungai + *cycle guard*, dan performa 1.000 agen x 30 hari (< 5 detik).
+* `pytest -q` -> 47 passed.
 
 ---
 
