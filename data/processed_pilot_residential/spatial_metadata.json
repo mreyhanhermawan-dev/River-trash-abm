@@ -1,0 +1,35 @@
+{
+  "generated_at": "2026-12-22T19:34:31.105136+00:00",
+  "in_dir": "data\\processed_pilot_residential",
+  "has_dem": true,
+  "households_before": 2629,
+  "households_after": 2629,
+  "clustered": false,
+  "super_agents": 0,
+  "isolated_households": 368,
+  "isolated_tps": 0,
+  "max_tps_snap_m": 31.071543253652006,
+  "unreachable_tps_households": 0,
+  "unreachable_river_households": 0,
+  "river_segments": 13,
+  "bottleneck_candidates": 6,
+  "bottleneck_enabled": true,
+  "duration_s": 1.0011,
+  "counts": {
+    "households_before_clustering": 2629,
+    "households_after_clustering": 2629,
+    "super_agents": 0,
+    "isolated_households": 368,
+    "isolated_tps": 0,
+    "river_segments": 13,
+    "bottleneck_candidates": 6
+  },
+  "params": {
+    "max_agents_before_cluster": 5000,
+    "cluster_radius_m": 25.0,
+    "max_snap_distance_m": 50.0,
+    "isolated_euclidean_factor": 1.3,
+    "uphill_penalty_beta": 5.0,
+    "bottleneck_slope_threshold": 0.01
+  }
+}

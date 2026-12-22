@@ -4,11 +4,11 @@
 
 **Versi:** 1.5 (Production-Ready + Integrasi Kontur/DEMNAS + Penyelarasan Implementasi Fase 1)
 
-**Status:** Fase 0–1 selesai & terverifikasi; siap lanjut Fase 2
+**Status:** Fase 0-2 selesai & terverifikasi; siap lanjut Fase 3
 
 **Arsitektur Wilayah:** Sistem Generik (*Location-Agnostic*) dengan 2 Lokasi Studi Kasus (*Pilot*) untuk Laporan
 
-> **Catatan Revisi v1.5:** Menyelaraskan PRD dengan hasil implementasi Fase 0–1: sumber data resmi Ina-Geoportal (BIG), penanganan tile DEMNAS tanpa CRS dan celah wilayah selatan, kontrak data aktual, aturan pemotongan (*clipping*) layer ke AOI, mekanisme *chunking* & cache OSM, *edge case* yang terverifikasi, penetapan 2 lokasi pilot, serta pemetaan fase PRD terhadap implementation plan. Dokumen v1.4 tetap diarsipkan tanpa perubahan.
+> **Catatan Revisi v1.5:** Menyelaraskan PRD dengan hasil implementasi Fase 0-2: sumber data resmi Ina-Geoportal (BIG), penanganan tile DEMNAS tanpa CRS dan celah wilayah selatan, kontrak data aktual, aturan pemotongan (*clipping*) layer ke AOI, mekanisme *chunking* & cache OSM, *edge case* yang terverifikasi, penetapan 2 lokasi pilot, implementasi Spatial Network & Bottleneck Engine (termasuk pengecualian `water_type == "water"`, `DiGraph` ringan, normalisasi node, dan metadata Fase 2), serta pemetaan fase PRD terhadap implementation plan. Dokumen v1.4 tetap diarsipkan tanpa perubahan.
 
 ---
 
@@ -149,6 +149,16 @@ Untuk mendukung penggunaan berulang (*production-ready*) tanpa ketergantungan kl
 
 Output di `data/processed/`: `road_network.graphml`, `households.parquet`, `river.parquet`, `tps.parquet`, `dem_utm.tif`, `aoi_utm.geojson`, `run_metadata.json`, dan `osm_cache/`. Persiapan data resmi menggunakan `scripts/siapkan_data_tanahair.py` (batas wilayah BIG → AOI, DEMNAS → raster siap pakai) dan `scripts/import_tps_xlsx.py` (Excel TPS → `tps_points.geojson`). Untuk beberapa AOI pilot, gunakan `--out-dir` terpisah per AOI.
 
+**Implementasi Fase 2 (aktual):** orkestrator ada di `src/spatial/run_spatial.py` dan dijalankan setelah pipeline Fase 1:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.spatial.run_spatial --in-dir data/processed_pilot_dense
+```
+
+Output tambahan di folder yang sama: `households_spatial.parquet` (`weight`, `is_super_agent`, `d_eff_tps`, `d_eff_sungai`, `nearest_tps_id`, `nearest_river_segment_id`), `river_bottleneck.parquet` (`flow_order`, `elev_up`, `elev_down`, `flow_slope`, `downstream_segment_id`, `is_bottleneck_candidate`, `bottleneck_enabled`), dan `spatial_metadata.json` (`counts`, `isolated_tps`, `max_tps_snap_m`, `unreachable_tps_households`, `unreachable_river_households`, `duration_s`, `has_dem`).
+
+Keputusan desain Fase 2 yang diterapkan: (a) `water_type == "water"` dikecualikan konsisten di perhitungan `d_eff_sungai`/`nearest_river_segment_id` maupun `river_bottleneck.parquet` (Opsi A); (b) graf jalan `MultiDiGraph` diringkas menjadi `DiGraph` ringan berbobot `effective_length` minimum per pasangan node sebelum Multi-Source Dijkstra pada `G.reverse(copy=False)`; (c) `street_node` dinormalisasi untuk mendukung node `int`, `str`, dan tuple GraphML; (d) `flow_slope = (elev_down - elev_up) / length_m` dan kandidat bottleneck memakai `abs(flow_slope) < slope_threshold`; (e) tanpa DEM/TPS/sungai, jarak jaringan bernilai `inf`/`None` tanpa `NaN` dengan warning log; (f) clustering memakai greedy `cKDTree` radius 25 m dan mencatat warning bila hasil masih >5.000 Super-Agent.
+
 ### 5.2 *Tech Stack* Utama
 
 * **Bahasa & Lingkungan:** Python 3.10+
@@ -271,7 +281,9 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * [ ] **Validitas Monte Carlo:** Dashboard menampilkan hasil $\mu \pm \sigma$ dari minimal 30 kali pengulangan per skenario.
 * [ ] **Performa Terpenuhi:** 30 *runs* paralel untuk 1.000 agen selama 30 hari selesai dalam $< 30\text{ detik}$.
 
-> **Status Fase 1 (v1.5):** kriteria khusus pipeline Fase 1 sudah terpenuhi dan terverifikasi — (a) run dengan AOI + DEMNAS menghasilkan `road_network.graphml` (30.644 node / 77.184 edge dengan `elevation` & `grade`), `households.parquet` (146.249), `river.parquet` (1.309 segmen, slope valid), `tps.parquet` (75); (b) run tanpa DEM berjalan dengan `grade = 0.0`; (c) `pytest -q` → 32 passed; (d) 2 AOI pilot (Kedaton 559 household / 49 segmen / 2 TPS; Jagabaya II 2.629 / 13 / 1) berhasil diproses.
+> **Status Fase 1 (v1.5):** kriteria khusus pipeline Fase 1 sudah terpenuhi dan terverifikasi — (a) run dengan AOI + DEMNAS menghasilkan `road_network.graphml` (30.644 node / 77.184 edge dengan `elevation` & `grade`), `households.parquet` (146.249), `river.parquet` (1.309 segmen, slope valid), `tps.parquet` (75); (b) run tanpa DEM berjalan dengan `grade = 0.0`; (c) `pytest -q` → 41 passed; (d) 2 AOI pilot (Kedaton 559 household / 49 segmen / 2 TPS; Jagabaya II 2.629 / 13 / 1) berhasil diproses.
+
+> **Status Fase 2 (v1.5):** kriteria Fase 2 sudah terpenuhi dan terverifikasi - (a) `households_spatial.parquet` kedua pilot 0 `NaN`/`Inf` pada `d_eff_tps`/`d_eff_sungai`; (b) `river_bottleneck.parquet` 49 & 13 segmen dengan 19 & 6 kandidat bottleneck; (c) run `data/processed_tanpa_dem` menghasilkan `inf`/`None` bersih tanpa crash; (d) 205 segmen `water_type == "water"` pada AOI kota dikecualikan dan 0 `nearest_river_segment_id` merujuk ke segmen `water`; (e) durasi 0,5547 s (559 agen), 1,0011 s (2.629 agen), dan 0,0323 s (358 agen tanpa DEM); (f) `pytest -q` -> 41 passed.
 
 ---
 
@@ -281,7 +293,7 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 | :--- | :--- | :--- |
 | **Fase 1 (Minggu 1):** Setup repositori, *Data Contract*, Auto-CRS, penarikan OSM, dan ekstraksi elevasi DEMNAS (`rasterio` + `OSMnx`). | Fase 0 — Setup environment & config | ✅ Selesai |
 | | Fase 1 — Data ingestion, elevasi, preprocessing pipeline | ✅ Selesai |
-| **Fase 2 (Minggu 2):** *Spatial Network Engine* (bobot jarak tanjakan) dan modul deteksi *bottleneck* sungai. | Fase 2 — Spatial network & bottleneck engine | Belum |
+| **Fase 2 (Minggu 2):** *Spatial Network Engine* (bobot jarak tanjakan) dan modul deteksi *bottleneck* sungai. | Fase 2 — Spatial network & bottleneck engine | Selesai |
 | **Fase 3 (Minggu 3):** *ABM Engine* (`Mesa`), mekanisme *overflow*, dan *Monte Carlo runner* paralel. | Fase 3 — ABM core engine (TPB) | Belum |
 | | Fase 4 — Monte Carlo runner & skenario *what-if* | Belum |
 | **Fase 4 (Minggu 4):** Dashboard `Streamlit` + `Folium`, validasi 2 lokasi pilot, dan ekspor peta QGIS. | Fase 5 — Dashboard interaktif & ekspor GIS | Belum |
@@ -292,7 +304,15 @@ Dua pilot ditetapkan dari Kelurahan di Kota Bandar Lampung yang memiliki **sunga
 * Pipeline kota: `data/processed/run_metadata.json` → `has_dem: true`, `utm_crs: EPSG:32748`, 30.644 node / 77.184 edge, 146.249 household (23.977 isolated), 1.309 segmen sungai, 75 TPS; elevasi node −1,2 s.d. 505,2 m; `|grade|` rata-rata 0,0285.
 * Uji tanpa DEM: `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, 72 edge dengan `grade = 0.0`.
 * Pilot: `data/processed_pilot_dense` (Kedaton) dan `data/processed_pilot_residential` (Jagabaya II).
-* Test: `pytest -q` → 32 passed (config, schema, CRS, cleaner, elevation, Overpass chunking, persiapan DEM, pesan AOI hilang).
+* Test: `pytest -q` -> 41 passed (config, schema, CRS, cleaner, elevation, Overpass chunking, persiapan DEM, pesan AOI hilang, serta test Fase 2 di `tests/test_spatial.py`).
+
+**Bukti penyelesaian Fase 2:**
+
+* Pilot Kedaton (`data/processed_pilot_dense`): 559 -> 559 agen (0 `NaN`/`Inf`), 49 segmen sungai, 19 kandidat bottleneck, durasi 0,5547 s.
+* Pilot Jagabaya II (`data/processed_pilot_residential`): 2.629 -> 2.629 agen (0 `NaN`/`Inf`), 13 segmen sungai, 6 kandidat bottleneck, durasi 1,0011 s.
+* Tanpa DEM (`data/processed_tanpa_dem`): 358 agen, `d_eff_tps`/`d_eff_sungai` = `inf` dan `nearest_*` = `null`, 0 kandidat bottleneck, durasi 0,0323 s.
+* AOI kota (`data/processed`): 146.249 -> 44.440 Super-Agent (warning masih >5.000 tercatat), 205 segmen `water` dikecualikan, 0 referensi ke segmen `water`, 411 kandidat bottleneck.
+* Test Fase 2: `tests/test_spatial.py` (9 test tambahan) mencakup slope/parallel edge, tie-breaker, edge case kosong, isolated offset, clustering, bottleneck flat/terbalik/water-only, dan normalisasi node.
 
 ---
 

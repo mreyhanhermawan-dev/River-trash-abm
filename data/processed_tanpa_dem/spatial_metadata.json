@@ -1,0 +1,35 @@
+{
+  "generated_at": "2026-12-22T19:34:30.015376+00:00",
+  "in_dir": "data\\processed_tanpa_dem",
+  "has_dem": false,
+  "households_before": 358,
+  "households_after": 358,
+  "clustered": false,
+  "super_agents": 0,
+  "isolated_households": 177,
+  "isolated_tps": 0,
+  "max_tps_snap_m": null,
+  "unreachable_tps_households": 358,
+  "unreachable_river_households": 358,
+  "river_segments": 0,
+  "bottleneck_candidates": 0,
+  "bottleneck_enabled": false,
+  "duration_s": 0.0323,
+  "counts": {
+    "households_before_clustering": 358,
+    "households_after_clustering": 358,
+    "super_agents": 0,
+    "isolated_households": 177,
+    "isolated_tps": 0,
+    "river_segments": 0,
+    "bottleneck_candidates": 0
+  },
+  "params": {
+    "max_agents_before_cluster": 5000,
+    "cluster_radius_m": 25.0,
+    "max_snap_distance_m": 50.0,
+    "isolated_euclidean_factor": 1.3,
+    "uphill_penalty_beta": 5.0,
+    "bottleneck_slope_threshold": 0.01
+  }
+}

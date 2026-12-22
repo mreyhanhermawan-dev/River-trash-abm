@@ -2,7 +2,7 @@
 
 Dokumen ini adalah panduan implementasi teknis (*AI-Ready & Developer-Friendly Blueprint*) untuk membangun sistem **Simulasi Perilaku Pembuangan Sampah Sungai & Optimasi Penempatan TPS Berbasis Spasial & Kontur (DEMNAS)** sesuai spesifikasi pada `docs/prd_spesifikasi_teknis_simulasi_sampah_sungai_optimasi_tps_v1.5.md` (Versi 1.5).
 
-**Status implementasi:** Fase 0 dan Fase 1 **selesai & terverifikasi**; Fase 2–6 belum dikerjakan.
+**Status implementasi:** Fase 0, Fase 1, dan Fase 2 **selesai & terverifikasi**; Fase 3-6 belum dikerjakan.
 
 **Riwayat revisi:** Revisi 2 (22 Desember 2026) — diselaraskan dengan implementasi Fase 0–1: struktur file aktual, data resmi Ina-Geoportal, penanganan DEMNAS, chunking/cache OSM, aturan clipping AOI, bukti output, dan pemetaan fase PRD v1.5.
 
@@ -41,13 +41,13 @@ project abm sampah/
 │   │   ├── osm_fetcher.py        ✅ Fetch OSM (chunking ≤25 km², cache, mirror) + load lokal
 │   │   ├── elevation.py          ✅ Elevasi/grade graf + elevasi/slope segmen sungai
 │   │   └── cleaner.py            ✅ Largest component, rivers_to_lines, segment_rivers, snap
-│   ├── spatial/                  ⬜ Fase 2 (network_analysis, bottleneck, clustering)
+│   ├── spatial/                  ⬜ Fase 2 selesai (network_analysis, bottleneck, clustering, run_spatial)
 │   ├── simulation/               ⬜ Fase 3 (agents, model, scenarios)
 │   ├── experiments/              ⬜ Fase 4 (monte_carlo)
 │   └── export/                   ⬜ Fase 5 (gis_exporter)
 ├── app/
 │   └── dashboard.py              ⬜ Fase 5 (Streamlit + Folium)
-├── tests/                        ✅ 32 test lulus (Fase 0-1; test Fase 2-6 menyusul)
+├── tests/                        ✅ 41 test lulus (Fase 0-2; test Fase 3-6 menyusul)
 ├── requirements.txt              ✅ Versi terpin
 └── README.md                     ✅ Termasuk alur data resmi Ina-Geoportal
 ```
@@ -114,7 +114,7 @@ project abm sampah/
 ### Kriteria Verifikasi (Definition of Done)
 
 * [x] `pip install -r requirements.txt` berhasil tanpa konflik dependensi (termasuk `rasterio`).
-* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 32 passed).
+* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 41 passed).
 
 ## 3. Fase 1: Data Ingestion, Elevasi (DEMNAS), & Preprocessing Pipeline ✅ SELESAI
 
@@ -164,11 +164,11 @@ project abm sampah/
 
 * [x] Memasukkan `aoi.geojson` + `dem.tif` berhasil menghasilkan `road_network.graphml` (dengan atribut `elevation` dan `grade`), `households.parquet`, dan `river.parquet` di `data/processed/`. **Bukti:** run kota + 2 pilot di tabel atas; `river.parquet` 1.309 segmen tanpa `NaN` pada `slope`; `run_metadata.json` `has_dem: true`.
 * [x] Jika `dem.tif` tidak diberikan, sistem tetap berjalan lancar dengan `grade = 0.0`. **Bukti:** `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, `dem_source: null`, 72 edge dengan nilai unik `grade = 0.0`.
-* [x] Test unit Fase 0-1 lulus: `pytest -q` → **32 passed** (`test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`; termasuk test clipping geometri `roads` lokal yang melintasi AOI, klasifikasi `water_type`, dan retry fetch graf jalan).
+* [x] Test unit Fase 0-1 lulus: `pytest -q` → **41 passed** (`test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`; termasuk test clipping geometri `roads` lokal yang melintasi AOI, klasifikasi `water_type`, dan retry fetch graf jalan).
 
-## 4. Fase 2: Spatial Network & Bottleneck Engine ⬜ BELUM
+## 4. Fase 2: Spatial Network & Bottleneck Engine - SELESAI
 
-**Target File:** `src/spatial/network_analysis.py`, `src/spatial/bottleneck.py`, `src/spatial/clustering.py`
+**Target File:** `src/spatial/network_analysis.py`, `src/spatial/bottleneck.py`, `src/spatial/clustering.py`, `src/spatial/run_spatial.py`, `tests/test_spatial.py`
 
 ### Interface dari Fase 1 (siap dikonsumsi)
 
@@ -181,25 +181,33 @@ project abm sampah/
 ### Tugas
 
 1. **Spatial Clustering Fallback (`clustering.py`)**
-   * Jika `len(households) > 5000`, gabungkan rumah berdekatan dalam radius $25\text{ m}$ menjadi *Super-Agent* dengan atribut `weight`.
-   * Catatan pilot: Kedaton (559) & Jagabaya II (2.629) berada di bawah ambang; clustering diuji pada AOI kota (146.249 household) atau unit test.
+   * Jika `len(households) > 5000`, gabungkan rumah berdekatan dalam radius $25\text{ m}$ menjadi *Super-Agent* dengan atribut `weight`, `est_occupants`, dan `is_super_agent`; urutan deterministik berdasarkan `building_id`.
+   * Greedy `cKDTree` hanya memproses titik yang belum diklaim; re-snap centroid via `snap_points_to_graph()`.
+   * Catat *warning log* jika hasil clustering masih `> max_agents` (AOI kota: 146.249 -> 44.440 Super-Agent); pilot Kedaton (559) & Jagabaya II (2.629) berada di bawah ambang.
 2. **Perhitungan Jarak Efektif Berbobot Tanjakan (`network_analysis.py`)**
    * Untuk setiap ruas jalan (*edge*) $e$, hitung bobot jarak efektif:
      $$L_{\text{eff}}(e) = L_e \cdot \left(1 + \beta \cdot \max(0, \text{grade}_e)\right)$$
-     *(Jalan menanjak diberi penalti $\beta$, jalan menurun tetap menggunakan panjang asli $L_e$).*
-   * Hitung **`d_eff_tps`** dan **`d_eff_sungai`** menggunakan *Multi-Source Dijkstra* (`nx.multi_source_dijkstra` pada **`G.reverse(copy=False)`**) dengan `weight='effective_length'` agar arah bobot sesuai perjalanan **rumah → TPS/sungai** (karena penalti tanjakan asimetris), sekaligus mencatat `nearest_tps_id` dan `nearest_river_segment_id`. `d_eff_sungai` diukur ke segmen sungai (garis tepi untuk sungai poligon) terdekat.
-   * Gunakan `street_node`/`snap_distance_m` hasil Fase 1; untuk `isolated = True` (termasuk 18/75 TPS kota), terapkan *fallback* jarak Euclidean × `isolated_euclidean_factor` (1,3) dari `street_node` ke titik TPS/rumah dan catat di *warning log*.
-   * *Edge Case:* Jika belum ada TPS, set `d_eff_tps = float('inf')`.
+     *(Jalan menanjak diberi penalti $\beta$, jalan menurun tetap menggunakan panjang asli $L_e$; `length`/`grade` non-finite divalidasi).*
+   * Bangun `DiGraph` ringan via `_to_effective_digraph()` dengan bobot `effective_length` minimum di antara edge paralel `(u, v)`, lalu jalankan Multi-Source Dijkstra berbasis `heapq` dengan tuple `(dist, tie_idx, node, source_id)` pada `G.reverse(copy=False)` agar arah bobot sesuai perjalanan **rumah -> TPS/sungai**.
+   * Normalisasi `street_node` via `_resolve_node_map()` untuk node `int`, `str`, atau tuple GraphML (jalan lokal); node tidak ditemukan/unreachable menghasilkan `inf`/`None` + warning log.
+   * Konsistensi filter sungai (Opsi A): `water_type == "water"` dan geometri kosong/0-panjang dikecualikan sebelum `d_eff_sungai` & `nearest_river_segment_id`, sama seperti `bottleneck.py`.
+   * Gunakan `street_node`/`snap_distance_m` hasil Fase 1; untuk `isolated = True` (rumah maupun 18/75 TPS kota), terapkan *fallback* jarak Euclidean x `isolated_euclidean_factor` (1,3) + warning log.
+   * *Edge Case:* Jika belum ada TPS/sungai atau graf kosong, set `d_eff_tps`/`d_eff_sungai = float('inf')` dan `nearest_* = None` tanpa `NaN`.
 3. **Deteksi Titik Rawan Sumbatan Sungai (`bottleneck.py`)**
-   * Segmen sungai ±50 m sudah dihasilkan Fase 1 (`segment_rivers`).
-   * **Orientasikan segmen hulu→hilir** dari `elev_start`/`elev_end` (Fase 1 hanya menghitung slope mengikuti arah geometri); sambungkan antar-segmen berdasarkan `(river_id, part_id)` + kedekatan spasial, dan kecualikan badan air tertutup (`water_type == "water"`).
-   * Tandai segmen dengan `abs(slope) < bottleneck_slope_threshold` (area landai/cekungan) sebagai **kandidat bottleneck**; jika `graph_has_dem(G, metadata)` bernilai `False` (`slope` NaN), nonaktifkan layer ini dan catat warning. Setelah simulasi ABM selesai, gabungkan dengan total volume sampah yang masuk di hulu/segmen tersebut untuk menghitung skor risiko sumbatan.
+   * Segmen sungai +-50 m sudah dihasilkan Fase 1 (`segment_rivers`).
+   * Tangani `rivers.empty` maupun kondisi kosong setelah filter `water_type != "water"`; orientasikan segmen hulu->hilir per `(river_id, part_id)` dari `elev_start` segmen pertama vs `elev_end` segmen terakhir (jika `elev_end_part > elev_start_part` balik urutan; jika sama/flat pertahankan urutan asli).
+   * Tetapkan kolom eksplisit `flow_order`, `elev_up`, `elev_down`, `flow_slope = (elev_down - elev_up) / length_m`, `downstream_segment_id`, `is_bottleneck_candidate = abs(flow_slope) < bottleneck_slope_threshold`, dan `bottleneck_enabled`.
+   * Jika `has_dem` bernilai `False`: log *warning*, set `is_bottleneck_candidate = False`, `bottleneck_enabled = False`. Setelah simulasi ABM selesai, gabungkan dengan total volume sampah yang masuk di hulu/segmen tersebut untuk menghitung skor risiko sumbatan.
+4. **Orkestrator CLI (`run_spatial.py`)**
+   * CLI `python -m src.spatial.run_spatial --in-dir <folder_output_fase1>` membaca output Fase 1 + `config/default_params.yaml` dan memakai `graph_has_dem(G, meta)`.
+   * Menjalankan `cluster_households()` -> `compute_spatial_distances()` -> `detect_bottleneck_candidates()`.
+   * Menyimpan `households_spatial.parquet`, `river_bottleneck.parquet`, dan `spatial_metadata.json` (mencatat `counts`, `isolated_tps`, `max_tps_snap_m`, `unreachable_tps_households`, `unreachable_river_households`, `duration_s`, `has_dem`).
 
 ### Kriteria Verifikasi (Definition of Done)
 
-* [ ] Rute menanjak menghasilkan `d_eff_tps` yang lebih besar dibandingkan panjang jalan 2D.
-* [ ] Setiap rumah tangga memiliki nilai `d_eff_tps`, `d_eff_sungai`, dan `nearest_river_segment_id` bebas `NaN`.
-* [ ] Waktu eksekusi untuk $1.000$ agen selesai dalam $\le 20\text{ detik}$.
+* [x] Rute menanjak menghasilkan `d_eff_tps` yang lebih besar dibandingkan panjang jalan 2D. **Bukti:** `test_slope_weighting_direction` (150 m vs 100 m); pilot padat 559, perumahan 2.629, tanpa DEM 358 household (inf/None bersih) berhasil dihitung.
+* [x] Setiap rumah tangga memiliki nilai `d_eff_tps`, `d_eff_sungai`, dan `nearest_river_segment_id` bebas `NaN`. **Bukti:** `households_spatial.parquet` kedua pilot 0 `NaN`/`Inf`; 19 & 6 kandidat bottleneck; filter `water_type == water` sinkron dengan `river_bottleneck.parquet`.
+* [x] Waktu eksekusi untuk $1.000$ agen selesai dalam $\le 20\text{ detik}$. **Bukti:** `spatial_metadata.json` 0,5547 s (559 agen), 1,0011 s (2.629 agen), dan 0,0323 s (tanpa DEM).
 
 ## 5. Fase 3: ABM Core Engine (Theory of Planned Behavior)
 
@@ -219,6 +227,13 @@ project abm sampah/
    * **`TPSAgent` & `SanitationAgent`:** Kelola kapasitas TPS (`1.0`, `0.2`, `0.0`) dan pengosongan berkala sesuai `pickup_interval`.
 2. **Orkestrasi Model (`model.py`)**
    * Gunakan `Mesa` 3.5+ (`self.agents.shuffle_do("step")`, bukan `RandomActivation` yang sudah dihapus di Mesa 3.x), `DataCollector` untuk metrik harian, dan `scipy.spatial.KDTree` untuk pencarian tetangga dalam radius $40\text{ m}$. Jika menggunakan *Super-Agent* (`weight > 1`), kalikan `daily_waste_kg`, `storage_capacity_kg`, `current_waste_kg`, dan voting `SN_i(t)` dengan `weight`.
+
+### Guard Wajib Fase 3 (dari audit Fase 2)
+
+* **Kasus tanpa DEM / `inf`:** `d_eff_tps` dan `d_eff_sungai` dapat bernilai `inf` (mis. `data/processed_tanpa_dem`: 358 rumah, 0 TPS, 0 sungai). Sebelum memakai rumus $PBC = \frac{d_{eff,sungai}}{d_{eff,sungai} + d_{eff,TPS}} \cdot S_{TPS}$, cek `np.isinf(d_eff_tps)` lebih dulu dan set $PBC = 0.0$ agar tidak menghasilkan `NaN`.
+* **Super-Agent (`weight > 1`):** kalikan `daily_waste_kg`, `storage_capacity_kg`, `current_waste_kg`, dan bobot voting tetangga $SN_i(t)$ dengan `weight`.
+* **Kapasitas TPS Jagabaya II:** 2.629 rumah x 2,5 kg/hari = 6.572,5 kg/hari vs kapasitas default TPS Kali Raman 1.000 kg ("1 Container") -> hampir pasti overflow harian; dokumentasikan/kalibrasi pada analisis skenario Fase 3-4.
+* **Skala AOI kota:** clustering radius 25 m masih menghasilkan 44.440 Super-Agent (> NFR 5.000) dengan durasi Fase 2 ~53 s; gunakan kedua pilot (Kedaton 559, Jagabaya II 2.629) untuk pengembangan & validasi Fase 3-4.
 
 ### Kriteria Verifikasi (Definition of Done)
 
@@ -290,7 +305,7 @@ PRD v1.5 memakai 4 fase (Minggu 1–4), sedangkan implementation plan ini memeca
 | :--- | :--- | :--- |
 | **Fase 1 (Minggu 1)** — Setup, *Data Contract*, Auto-CRS, OSM, DEMNAS | Fase 0 — Setup environment & config | ✅ Selesai |
 | | Fase 1 — Data ingestion, elevasi, preprocessing pipeline | ✅ Selesai |
-| **Fase 2 (Minggu 2)** — *Spatial Network Engine* & *bottleneck* sungai | Fase 2 — Spatial network & bottleneck engine | ⬜ Belum |
+| **Fase 2 (Minggu 2)** — *Spatial Network Engine* & *bottleneck* sungai | Fase 2 — Spatial network & bottleneck engine | Selesai |
 | **Fase 3 (Minggu 3)** — *ABM Engine* (`Mesa`), *overflow*, Monte Carlo | Fase 3 — ABM core engine (TPB) | ⬜ Belum |
 | | Fase 4 — Monte Carlo runner & skenario *what-if* | ⬜ Belum |
 | **Fase 4 (Minggu 4)** — Dashboard `Streamlit` + `Folium`, validasi 2 pilot, ekspor QGIS | Fase 5 — Dashboard interaktif & ekspor GIS | ⬜ Belum |
