@@ -2,13 +2,13 @@
 
 Dokumen ini adalah panduan implementasi teknis (*AI-Ready & Developer-Friendly Blueprint*) untuk membangun sistem **Simulasi Perilaku Pembuangan Sampah Sungai & Optimasi Penempatan TPS Berbasis Spasial & Kontur (DEMNAS)** sesuai spesifikasi pada `docs/prd_spesifikasi_teknis_simulasi_sampah_sungai_optimasi_tps_v1.5.md` (Versi 1.5).
 
-**Status implementasi:** Fase 0, Fase 1, Fase 2, dan Fase 3 **selesai & terverifikasi**; Fase 4-6 belum dikerjakan.
+**Status implementasi:** Fase 0, Fase 1, Fase 2, Fase 3, Fase 4, dan Fase 5 **selesai & terverifikasi**; Fase 6 belum dikerjakan.
 
-**Riwayat revisi:** Revisi 2 (22 Desember 2026) — diselaraskan dengan implementasi Fase 0–1: struktur file aktual, data resmi Ina-Geoportal, penanganan DEMNAS, chunking/cache OSM, aturan clipping AOI, bukti output, dan pemetaan fase PRD v1.5.
+**Riwayat revisi:** Revisi 2 (22 Desember 2026) — diselaraskan dengan implementasi Fase 0–1: struktur file aktual, data resmi Ina-Geoportal, penanganan DEMNAS, chunking/cache OSM, aturan clipping AOI, bukti output, dan pemetaan fase PRD v1.5. Revisi 3 (23 Desember 2026) — penyelarasan Fase 2–4: struktur file aktual, hasil pilot, output Monte Carlo & skenario what-if, serta bukti verifikasi 52 test. Revisi 4 (23 Desember 2026) — penyelarasan Fase 5: exporter GIS 4 layer + isochrone, CLI ekspor, dashboard 4 tab + live simulation + upload terisolasi, bukti ekspor 4 folder, dan total suite 72 passed.
 
 ## 1. Struktur Direktori Proyek
 
-Struktur aktual (file bertanda ✅ sudah ada, ⬜ belum diisi implementasi Fase 4–6):
+Struktur aktual (file bertanda ✅ sudah ada, ⬜ belum diisi implementasi Fase 6):
 
 ```text
 project abm sampah/
@@ -41,13 +41,13 @@ project abm sampah/
 │   │   ├── osm_fetcher.py        ✅ Fetch OSM (chunking ≤25 km², cache, mirror) + load lokal
 │   │   ├── elevation.py          ✅ Elevasi/grade graf + elevasi/slope segmen sungai
 │   │   └── cleaner.py            ✅ Largest component, rivers_to_lines, segment_rivers, snap
-│   ├── spatial/                  ⬜ Fase 2 selesai (network_analysis, bottleneck, clustering, run_spatial)
-│   ├── simulation/               ✅ Fase 3 selesai (agents, model, run_sim); scenarios Fase 4
-│   ├── experiments/              ⬜ Fase 4 (monte_carlo)
-│   └── export/                   ⬜ Fase 5 (gis_exporter)
+│   ├── spatial/                  ✅ Fase 2 selesai (network_analysis, bottleneck, clustering, run_spatial)
+│   ├── simulation/               ✅ Fase 3-4 selesai (agents, model, run_sim, scenarios)
+│   ├── experiments/              ✅ Fase 4 selesai (monte_carlo, run_experiments)
+│   └── export/                   ✅ Fase 5 selesai (gis_exporter, run_export)
 ├── app/
-│   └── dashboard.py              ⬜ Fase 5 (Streamlit + Folium)
-├── tests/                        ✅ 47 test lulus (Fase 0-3; test Fase 4-6 menyusul)
+│   └── dashboard.py              ✅ Fase 5 selesai (Streamlit + Folium, 4 tab)
+├── tests/                        ✅ 72 test lulus (Fase 0-5; test Fase 6 menyusul)
 ├── requirements.txt              ✅ Versi terpin
 └── README.md                     ✅ Termasuk alur data resmi Ina-Geoportal
 ```
@@ -109,12 +109,19 @@ project abm sampah/
        default_storage_capacity_kg: 7.5
        default_tps_capacity_kg: 1000.0
        default_pickup_interval_days: 2
+     scenarios:
+       s1_new_tps_count: 2
+       s1_new_tps_capacity_kg: 1000.0
+       s1_min_distance_m: 100.0
+       s2_pickup_interval_days: 1
+       s3_attitude_boost: 0.15
      ```
+     (File aktual `config/default_params.yaml` juga memuat blok `attitude_by_zone`, `overflow_feedback`, `river_pollution`, `waste_model`, `tps_status_thresholds`, serta `spatial.isolated_euclidean_factor`, `spatial.min_river_segment_m`, dan `spatial.norm_update_interval_days`.)
 
 ### Kriteria Verifikasi (Definition of Done)
 
 * [x] `pip install -r requirements.txt` berhasil tanpa konflik dependensi (termasuk `rasterio`).
-* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 47 passed).
+* [x] `config/default_params.yaml` dapat dimuat oleh Python menggunakan `yaml.safe_load` (bukti: `tests/test_config.py` lulus; `pytest -q` → 72 passed).
 
 ## 3. Fase 1: Data Ingestion, Elevasi (DEMNAS), & Preprocessing Pipeline ✅ SELESAI
 
@@ -164,7 +171,7 @@ project abm sampah/
 
 * [x] Memasukkan `aoi.geojson` + `dem.tif` berhasil menghasilkan `road_network.graphml` (dengan atribut `elevation` dan `grade`), `households.parquet`, dan `river.parquet` di `data/processed/`. **Bukti:** run kota + 2 pilot di tabel atas; `river.parquet` 1.309 segmen tanpa `NaN` pada `slope`; `run_metadata.json` `has_dem: true`.
 * [x] Jika `dem.tif` tidak diberikan, sistem tetap berjalan lancar dengan `grade = 0.0`. **Bukti:** `data/processed_tanpa_dem/run_metadata.json` → `has_dem: false`, `dem_source: null`, 72 edge dengan nilai unik `grade = 0.0`.
-* [x] Test unit Fase 0-1 lulus: `pytest -q` → **47 passed** (`test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`; termasuk test clipping geometri `roads` lokal yang melintasi AOI, klasifikasi `water_type`, dan retry fetch graf jalan).
+* [x] Test unit Fase 0-1 lulus: `pytest -q` → **72 passed** (total suite hingga Fase 5; `test_config`, `test_schema`, `test_crs_utils`, `test_cleaner`, `test_elevation`, `test_osm_fetcher`, `test_prep_tanahair`; termasuk test clipping geometri `roads` lokal yang melintasi AOI, klasifikasi `water_type`, dan retry fetch graf jalan).
 
 ## 4. Fase 2: Spatial Network & Bottleneck Engine - SELESAI
 
@@ -249,7 +256,7 @@ project abm sampah/
 
 * **Kasus tanpa DEM / `inf`:** di `data/processed_tanpa_dem` (358 rumah, 0 TPS, 0 sungai) PBC = `0.0` tanpa pembagian; simulasi selesai tanpa `NaN`/crash dan seluruh 26.850 kg buangan tercatat ke sungai.
 * **Super-Agent (`weight > 1`):** `daily_waste_kg` memakai `est_occupants` agregat Fase 2; `storage_capacity_kg` dan voting tetangga `SN_i(t)` dikalikan `weight`; statistik event dicatat berbobot rumah.
-* **Kapasitas TPS Jagabaya II:** baseline 30 hari mencatat 4.239 kejadian overflow berbobot rumah dan 187.200 kg ke sungai - sesuai catatan kapasitas TPS Kali Raman 1.000 kg vs timbulan 6.572,5 kg/hari; akan dianalisis pada skenario Fase 4.
+* **Kapasitas TPS Jagabaya II:** baseline 30 hari mencatat 4.239 kejadian overflow berbobot rumah dan 187.200 kg ke sungai - sesuai catatan kapasitas TPS Kali Raman 1.000 kg vs timbulan 6.572,5 kg/hari; dianalisis pada skenario Fase 4 (§6: S1 menurunkan overflow ke 3.374,8 kejadian dan sungai 8,41%; S3 sungai 8,91% dengan overflow 4.340,0 karena kapasitas 3.000 kg masih di bawah timbulan harian).
 * **Skala AOI kota:** pilot Kedaton (559) dan Jagabaya II (2.629) dipakai untuk pengembangan & validasi Fase 3-4; AOI kota masih 44.440 Super-Agent.
 
 ### Kriteria Verifikasi (Definition of Done)
@@ -257,36 +264,74 @@ project abm sampah/
 * [x] Simulasi 30 hari untuk $1.000$ agen selesai dalam $< 5\text{ detik}$. **Bukti:** `test_simulation_speed_1000_agents` lulus; pilot Kedaton 0,9507 s (559 agen), Jagabaya II 3,5715 s (2.629 agen), tanpa DEM 0,4993 s (358 agen).
 * [x] Volume sampah terakumulasi per segmen sungai tercatat dengan benar untuk perhitungan *bottleneck*. **Bukti:** `test_cumulative_river_waste_and_cycle_guard` lulus; `sim_river_bottleneck.parquet` pilot berisi `local_waste_kg`, `cumulative_waste_kg`, `bottleneck_risk_score` (Kedaton 49 segmen, Jagabaya II 13 segmen; tanpa DEM 0 segmen dengan skema kolom lengkap).
 
-## 6. Fase 4: Monte Carlo Runner & Skenario What-If
+## 6. Fase 4: Monte Carlo Runner & Skenario What-If ✅ SELESAI
 
-**Target File:** `src/experiments/monte_carlo.py`, `src/simulation/scenarios.py`
+**Target File:** `src/simulation/scenarios.py`, `src/experiments/monte_carlo.py`, `src/experiments/run_experiments.py`, `tests/test_experiments.py`
 
-### Tugas
+### Tugas (sesuai implementasi aktual)
 
-1. **Monte Carlo Engine (`monte_carlo.py`)**
-   * Jalankan `n_runs=30` dengan `seed` berbeda secara paralel (`joblib` / `multiprocessing`), lalu agregasi nilai **Mean ($\mu$)** dan **Standard Deviation ($\sigma$)**. Untuk Windows/Streamlit, benchmark `prefer="threads"` vs `loky` agar overhead spawn proses tidak melebihi waktu simulasi.
-2. **Skenario Eksperimen (`scenarios.py`)**
-   * Siapkan 4 skenario standar: `S0 (Baseline)`, `S1 (Tambah TPS di hotspot rasio d_eff_tps / d_eff_sungai tertinggi)`, `S2 (Percepat Angkut)`, dan `S3 (Kombinasi + Edukasi)`.
+1. **Definisi Skenario & Optimasi TPS (`scenarios.py`)**
+   * Dataclass `ScenarioSpec(name, label, description, households_spatial, tps, river_bottleneck, params, recommended_tps)`.
+   * `select_new_tps_locations()` greedy iteratif: skor hotspot aman terhadap `inf` (`d_eff_sungai` non-finite -> berbasis `d_eff_tps`; `d_eff_tps` non-finite -> `1e6 / max(d_eff_sungai, 1.0)`; keduanya non-finite -> `0.0`), `used_nodes` mencegah TPS menumpuk di node yang sama, jarak minimum opsional `min_distance_m` (default 100 m dari config `s1_min_distance_m`, fallback bila semua kandidat terlalu dekat), TPS ditempatkan di node graf terdekat, dan `compute_spatial_distances()` dipanggil ulang setiap iterasi untuk memperbarui `d_eff_tps`/`nearest_tps_id`. TPS baru: `tps_id="TPS-NEW-01"` dst., `capacity_kg`, `pickup_interval` default, `is_recommended=True`, metadata kolom eksplisit (StringDtype/bool/kapasitas), `hotspot_score`, `street_node` bertipe node graf, `snap_distance_m=0.0`, `isolated=False`, `geometry=Point(x_node, y_node)`; TPS eksisting kosong tetap mewarisi CRS rumah dan tipe node graf.
+   * `build_scenarios()` menghasilkan `S0` (baseline), `S1` (+2 TPS baru, kapasitas 1.000 kg), `S2` (`pickup_interval=1`), `S3` (`S1 + S2 + attitude_by_zone[zone_type].mean + 0.15`, klip `<= 1.0`; bila profil `zone_type` belum ada, menyalin fallback `dense` agar boost aktif); seluruh `params` di-`copy.deepcopy` per skenario; `recommended_tps` kosong selalu berskema lengkap + CRS UTM.
+2. **Monte Carlo Engine (`monte_carlo.py`)**
+   * `_run_single(scenario, days, seed, zone_type)` menjalankan `WasteSimulationModel(...).run(days)` dengan `copy.deepcopy(params)` per run dan mengembalikan ringkasan tanpa `params`, dataframe harian, serta hasil sungai per segmen bertanda `scenario`/`seed`.
+   * `run_monte_carlo()` memakai paired deterministic seeds `[base_seed + i for i in range(n_runs)]` untuk semua skenario; backend `threads` (default, `Parallel(n_jobs=n_jobs, prefer="threads")`), `loky`, atau `sequential`.
+   * Agregasi: `runs_df` (1 baris per `(scenario, seed)`), `daily_df` (mean/std per `(scenario, day)`), `summary_df` (mean/std/median/ci95 untuk `total_waste_to_river_kg`, `total_waste_to_tps_kg`, `river_disposal_share`, `total_overflow_events`, `mean_p_tps`, plus `river_reduction_pct` paired vs `S0` dengan safeguard pembagi nol), `river_df` (mean/std `local_waste_kg`/`cumulative_waste_kg`/`bottleneck_risk_score` per segmen sungai), `recommended_tps`, `duration_s`, dan `backend`.
+3. **Orkestrator CLI (`run_experiments.py`)**
+   * CLI: `python -m src.experiments.run_experiments --in-dir <folder_fase2> --n-runs 30 --days 30 --backend threads`; membaca `road_network.graphml`, `households_spatial.parquet`, `tps.parquet`, `river_bottleneck.parquet`, `aoi_utm.geojson` (`zone_type`), dan `config/default_params.yaml`; argumen override `--s1-new-tps`, `--s1-capacity-kg`, `--s1-min-distance-m` diteruskan ke `build_scenarios()` dan dicatat di metadata `scenario_overrides`.
+   * Menyimpan ke `--in-dir`: `mc_summary.csv`, `mc_runs.parquet`, `mc_daily.parquet`, `mc_river_bottleneck.parquet`, `recommended_tps.parquet`, `experiments_metadata.json`; mencatat durasi + backend dan memberi warning bila MC > 30 s.
+4. **Unit Test (`tests/test_experiments.py`)**
+   * 13 test: 5 test inti (`test_s1_greedy_adds_non_overlapping_tps`, `test_s2_and_s3_parameter_overrides`, `test_monte_carlo_paired_seeds_and_aggregation`, `test_monte_carlo_no_tps_no_river_edge_case`, `test_monte_carlo_speed_1000_agents`) + 5 test perbaikan/opsi (`test_s1_min_distance_and_fallback`, `test_s3_missing_zone_profile_uses_dense_fallback`, `test_zero_baseline_river_reduction_safeguard`, `test_build_scenarios_empty_tps_dtypes_and_recommended_schema`, `test_run_experiments_outputs_and_cli_overrides`) + 3 test hardening edge case (`test_monte_carlo_single_run_std_zero_not_nan`, `test_select_new_tps_empty_households_guard`, `test_invalid_street_node_falls_back_to_geometry`).
+
+### Bukti Output Pilot (30 run x 30 hari, paired seeds 42-71, `backend="threads"`)
+
+| Pilot / Skenario | Sampah ke sungai (kg, μ ± σ) | Sampah ke TPS (kg, μ ± σ) | Overflow events (μ ± σ) | mean_p_tps (μ ± σ) | Reduksi sungai vs S0 (%, μ ± σ) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Kedaton S0 (Baseline) | 27.672,75 ± 389,89 | 14.252,25 ± 389,89 | 0 ± 0 | 0,3470 ± 0,0044 | 0 |
+| Kedaton S1 (Tambah TPS) | 25.133,25 ± 378,89 | 16.791,75 ± 378,89 | 0 ± 0 | 0,4069 ± 0,0050 | 9,18 ± 0,57 |
+| Kedaton S2 (Percepat Angkut) | 27.672,75 ± 389,89 | 14.252,25 ± 389,89 | 0 ± 0 | 0,3470 ± 0,0044 | 0 |
+| Kedaton S3 (Kombinasi + Edukasi) | 21.537,50 ± 416,05 | 20.387,50 ± 416,05 | 0 ± 0 | 0,4908 ± 0,0049 | 22,17 ± 0,93 |
+| Jagabaya II S0 (Baseline) | 187.200,00 ± 0,00 | 9.975,00 ± 0,00 | 4.287,9 ± 67,0 | 0,2826 ± 0,0008 | 0 |
+| Jagabaya II S1 (Tambah TPS) | 171.461,00 ± 183,44 | 25.714,00 ± 183,44 | 3.374,8 ± 60,3 | 0,3231 ± 0,0009 | 8,41 ± 0,10 |
+| Jagabaya II S2 (Percepat Angkut) | 187.200,00 ± 0,00 | 9.975,00 ± 0,00 | 4.287,9 ± 67,0 | 0,3002 ± 0,0008 | 0 |
+| Jagabaya II S3 (Kombinasi + Edukasi) | 170.529,25 ± 185,88 | 26.645,75 ± 185,88 | 4.340,0 ± 68,7 | 0,3899 ± 0,0009 | 8,91 ± 0,10 |
+
+* Rekomendasi TPS (`recommended_tps.parquet`): 2 titik per pilot, yaitu `TPS-NEW-01` & `TPS-NEW-02` di node jalan berbeda (Kedaton: node `6128889769` skor 17,1217 dan `6731310681` skor 13,5100; Jagabaya II: node `6128239720` skor 8,8713 dan `6128089534` skor 4,5471).
+* Catatan jujur pilot perumahan: 2 TPS baru menambah 2.000 kg kapasitas sehingga S1 menurunkan overflow dari 4.287,9 ke 3.374,8 kejadian dan sungai 8,41%; S3 menurunkan sungai 8,91% tetapi overflow 4.340,0 karena total kapasitas 3.000 kg masih di bawah timbulan 6.572,5 kg/hari dan edukasi meningkatkan percobaan buang ke TPS.
+* Durasi CLI (run verifikasi setelah perbaikan): Kedaton build 0,3009 s + MC 15,0719 s (total 16,0917 s); Jagabaya II build 1,1257 s + MC 72,2906 s (total 73,7208 s). Seluruh 6 output `mc_summary.csv` (mean/std/median/ci95), `mc_runs.parquet` (120 baris), `mc_daily.parquet` (120 baris), `mc_river_bottleneck.parquet` (196 & 52 baris), `recommended_tps.parquet`, `experiments_metadata.json` tersimpan di kedua folder pilot tanpa `NaN`/`Inf` pada metrik utama.
+* Optimasi hot-path Fase 3 (penggantian `np.clip`/`iterrows` dengan `math`/`min`-`max`, cache tetangga, `to_dict("records")`) mempertahankan hasil seed 42 identik (0 selisih metrik utama) dan mempercepat simulasi tunggal menjadi 0,185 s / 0,7408 s / 0,0983 s (Kedaton / Jagabaya II / tanpa DEM).
 
 ### Kriteria Verifikasi (Definition of Done)
 
-* [ ] 30 *Monte Carlo runs* (1.000 agen, 30 hari) selesai dalam $< 30\text{ detik}$.
+* [x] 30 *Monte Carlo runs* (1.000 agen, 30 hari) selesai dalam $< 30\text{ detik}$. **Bukti:** `test_monte_carlo_speed_1000_agents` lulus dalam **9,02 s** (1 skenario, `backend="threads"`); `pytest -q` -> **72 passed** (60 test Fase 0-4 + 12 test Fase 5).
 
-## 7. Fase 5: Dashboard Interaktif & Ekspor GIS
+## 7. Fase 5: Dashboard Interaktif & Ekspor GIS ✅ SELESAI
 
-**Target File:** `app/dashboard.py`, `src/export/gis_exporter.py`
+**Target File:** `app/dashboard.py`, `src/export/gis_exporter.py`, `src/export/run_export.py`, `tests/test_export.py`
 
 ### Tugas
 
-1. **Ekspor ke QGIS (`gis_exporter.py`)**
-   * Ekspor 3 layer siap cetak dalam `EPSG:4326`: `risk_map.geojson`, `recommended_tps.geojson`, dan `bottleneck_map.geojson`.
+1. **Ekspor ke QGIS (`gis_exporter.py` + CLI `run_export.py`)**
+   * Ekspor 4 layer siap cetak dalam `EPSG:4326`: `risk_map.geojson`, `recommended_tps.geojson`, `bottleneck_map.geojson`, dan `isochrones.geojson` (buffer UTM lokal 50/100/200 m), dengan sanitasi strict JSON (`NaN`/`Infinity` → `null`), fallback per layer, dan filter skenario.
 2. **Streamlit Dashboard (`dashboard.py`)**
-   * **Sidebar:** Upload `aoi.geojson` & `dem.tif` (opsional), *slider* bobot TPB ($w_1, w_2, w_3$), penalti tanjakan ($\beta$), kapasitas TPS, dan jadwal angkut.
-   * **Main Panel:** Peta interaktif (`Folium`) dengan toggle layer *Risk Map*, *TPS Markers*, dan *River Bottleneck Segments*, grafik perbandingan skenario (`Plotly`), serta tombol unduh GeoJSON & CSV.
+   * **Sidebar:** Upload `aoi.geojson` & `dem.tif` (opsional), *slider* bobot TPB ($w_1, w_2, w_3$), penalti tanjakan ($\beta$), kapasitas TPS, dan jadwal angkut, dengan tombol **Jalankan Simulasi Ulang** (hasil live di `st.session_state`, tidak menulis disk).
+   * **Main Panel:** 4 tab — Peta interaktif (`Folium`) dengan toggle layer *Risk Map*, *TPS Eksisting/Rekomendasi*, *River Bottleneck Segments*, *Isochrone*; Analisis Skenario (`Plotly`) dengan error bar `std`/`ci95`; Perbandingan 2 Pilot; Upload AOI/DEM & unduh GeoJSON/CSV per skenario.
+
+### Bukti Implementasi
+
+* `gis_exporter.py` & `run_export.py`: ekspor manual 4 file valid JSON strict `EPSG:4326` pada pilot dense S0 (risk 559, TPS 4, bottleneck 49 hanya `S0`, isochrone 3 `tps_count=2`), dense S1 (isochrone `tps_count=4`), residential S1 (risk 2.629, TPS 3, bottleneck 13, isochrone 3), `tanpa_dem` (risk 358 dengan `d_eff_*` null; 3 layer lain kosong berskema), dan `data/processed` (risk 44.440, TPS 75, bottleneck 1.104, isochrone 3).
+* `dashboard.py`: AppTest smoke lulus untuk pilot dense, `tanpa_dem`, dan `data/processed` tanpa exception; server Streamlit headless health `ok`; folder besar `data/processed` memakai tombol ekspor lazy (tidak auto-ekspor 44.440 titik).
+* Live simulation: bobot TPB dinormalisasi + fallback config; `β` menghitung ulang `compute_spatial_distances()` pada salinan `households_spatial` (diverifikasi `d_eff_tps` berubah 862,2 → 884,7 → 951,3 m); kapasitas/jadwal mengubah kolom `capacity_kg`/`pickup_interval` salinan TPS skenario; seluruh file folder pilot tidak berubah.
+* Upload AOI/DEM/TPS: validasi `region_name`/`zone_type`/CRS DEM/skema TPS, workspace `tempfile.mkdtemp(prefix="abm_upload_")`, orkestrasi Fase 1→4 (`backend="sequential"`, `n_jobs=1`, progress log), guard path repo, dan pembersihan saat proses selesai.
 
 ### Kriteria Verifikasi (Definition of Done)
 
-* [ ] `streamlit run app/dashboard.py` berjalan lancar dan menampilkan lapisan *bottleneck* saat `dem.tif` diunggah.
+* [x] `streamlit run app/dashboard.py` berjalan lancar dan menampilkan lapisan *bottleneck* saat `dem.tif` diunggah; seluruh fallback (`tanpa_dem`, `data/processed`) aman.
+* [x] 4 layer GeoJSON valid untuk pilot, `tanpa_dem`, dan `data/processed`; tidak ada token `Infinity`/`NaN`; semua layer `EPSG:4326`; unduhan mengikuti skenario terpilih.
+* [x] Simulasi live bereaksi terhadap bobot TPB, `β`, kapasitas, dan jadwal tanpa menimpa output disk.
+* [x] Upload terisolasi tidak menulis ke `data/processed*` repo.
+* [x] `pytest -q -p no:cacheprovider` -> **72 passed** (60 test Fase 0-4 + 12 test Fase 5).
 
 ## 8. Fase 6: Testing & Pengujian 2 Lokasi Pilot
 
@@ -323,7 +368,7 @@ PRD v1.5 memakai 4 fase (Minggu 1–4), sedangkan implementation plan ini memeca
 | **Fase 1 (Minggu 1)** — Setup, *Data Contract*, Auto-CRS, OSM, DEMNAS | Fase 0 — Setup environment & config | ✅ Selesai |
 | | Fase 1 — Data ingestion, elevasi, preprocessing pipeline | ✅ Selesai |
 | **Fase 2 (Minggu 2)** — *Spatial Network Engine* & *bottleneck* sungai | Fase 2 — Spatial network & bottleneck engine | Selesai |
-| **Fase 3 (Minggu 3)** — *ABM Engine* (`Mesa`), *overflow*, Monte Carlo | Fase 3 — ABM core engine (TPB) | Selesai |
-| | Fase 4 — Monte Carlo runner & skenario *what-if* | ⬜ Belum |
-| **Fase 4 (Minggu 4)** — Dashboard `Streamlit` + `Folium`, validasi 2 pilot, ekspor QGIS | Fase 5 — Dashboard interaktif & ekspor GIS | ⬜ Belum |
+| **Fase 3 (Minggu 3)** — *ABM Engine* (`Mesa`), *overflow*, Monte Carlo | Fase 3 — ABM core engine (TPB) | ✅ Selesai |
+| | Fase 4 — Monte Carlo runner & skenario *what-if* | ✅ Selesai |
+| **Fase 4 (Minggu 4)** — Dashboard `Streamlit` + `Folium`, validasi 2 pilot, ekspor QGIS | Fase 5 — Dashboard interaktif & ekspor GIS | ✅ Selesai |
 | | Fase 6 — Testing & pengujian 2 pilot | ⬜ Belum |

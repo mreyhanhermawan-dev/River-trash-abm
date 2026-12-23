@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import geopandas as gpd
 import mesa
@@ -10,6 +11,17 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 from .agents import HouseholdAgent, SanitationAgent, TPSAgent, _as_float, _clean_id
+from .telemetry import (
+    EVENT_COLUMNS,
+    RAW_EVENT_COLUMNS,
+    RIVER_DAILY_COLUMNS,
+    TPS_DAILY_COLUMNS,
+    add_lonlat_columns,
+    build_events_frame,
+    build_river_daily_frame,
+    build_tps_daily_frame,
+    ensure_events_coords,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +44,8 @@ class WasteSimulationModel(mesa.Model):
         params: dict | None = None,
         zone_type: str = "dense",
         seed: int = 42,
+        telemetry: bool = True,
+        burn_in_days: int | None = None,
     ) -> None:
         super().__init__(rng=seed)
 
@@ -39,8 +53,28 @@ class WasteSimulationModel(mesa.Model):
         self.params = params if isinstance(params, dict) else {}
         self.zone_type = str(zone_type) if zone_type else "dense"
         self.day = 0
+        self.telemetry_enabled = bool(telemetry)
+        self._telemetry_events: list[dict] = []
+        self._tps_daily_rows: list[dict] = []
+        self._river_daily_rows: list[dict] = []
+        self._event_seq = 0
 
         self._load_params()
+        if burn_in_days is not None:
+            self.burn_in_days = max(0, _as_int(burn_in_days, 0))
+
+        self._reset_daily_metrics()
+        self._in_burn_in = False
+        self._burn_in_done = False
+
+        self.spatial_crs = next(
+            (
+                getattr(frame, "crs", None)
+                for frame in (households_spatial, tps, river_bottleneck)
+                if getattr(frame, "crs", None) is not None
+            ),
+            None,
+        )
 
         self.river_bottleneck = (
             river_bottleneck.copy()
@@ -51,6 +85,8 @@ class WasteSimulationModel(mesa.Model):
         self.river_segment_ids: list[str] = []
         self.downstream_map: dict[str, str | None] = {}
         self.river_waste_local_kg: dict[str, float] = {}
+        self.daily_river_local_kg: dict[str, float] = {}
+        self.river_segment_centroids: dict[str, tuple[float, float]] = {}
         self._prepare_river_topology()
 
         self._reset_daily_metrics()
@@ -60,7 +96,8 @@ class WasteSimulationModel(mesa.Model):
         self.tps_agents_by_id: dict[str, TPSAgent] = {}
         if tps is not None and not tps.empty:
             tps_sorted = tps.copy()
-            tps_sorted["_tps_key"] = tps_sorted["tps_id"].astype(str)
+            tps_sorted["tps_id"] = tps_sorted["tps_id"].astype(str)
+            tps_sorted["_tps_key"] = tps_sorted["tps_id"]
             tps_sorted = tps_sorted.sort_values("_tps_key", kind="mergesort")
             for _, row in tps_sorted.iterrows():
                 tps_id = str(row.get("tps_id"))
@@ -68,7 +105,8 @@ class WasteSimulationModel(mesa.Model):
                     continue
                 capacity = row.get("capacity_kg", self.default_tps_capacity_kg)
                 interval = row.get("pickup_interval", self.default_pickup_interval_days)
-                agent = TPSAgent(self, tps_id, capacity, interval)
+                tps_pos = self._geometry_point(row.get("geometry"))
+                agent = TPSAgent(self, tps_id, capacity, interval, pos=tps_pos)
                 self.tps_agents.append(agent)
                 self.tps_agents_by_id[tps_id] = agent
 
@@ -86,16 +124,21 @@ class WasteSimulationModel(mesa.Model):
             coords = self._extract_coords(hh)
             self._household_coords = coords
             neighbor_lists = self._build_neighbor_lists(coords)
-            for idx, row in hh.iterrows():
+            records = hh.to_dict("records")
+            for idx, row in enumerate(records):
                 agent = HouseholdAgent(
                     self,
                     row,
-                    neighbor_indices=neighbor_lists[int(idx)],
+                    neighbor_indices=neighbor_lists[idx],
                 )
                 self.household_agents.append(agent)
+            self._build_neighbor_cache()
 
         # --- DataCollector metrik harian ---
-        self.datacollector = mesa.DataCollector(
+        self.datacollector = self._make_datacollector()
+
+    def _make_datacollector(self) -> mesa.DataCollector:
+        return mesa.DataCollector(
             model_reporters={
                 "day": lambda m: int(m.day),
                 "waste_to_tps_kg": lambda m: float(m.daily_waste_to_tps_kg),
@@ -133,6 +176,12 @@ class WasteSimulationModel(mesa.Model):
         self.norm_update_interval_days = _as_int(
             spatial.get("norm_update_interval_days", 7), 7
         )
+        self.norm_action_memory_days = max(
+            0.0, _as_float(spatial.get("norm_action_memory_days", 14.0), 14.0)
+        )
+        self.norm_decay_half_life_days = max(
+            0.0, _as_float(spatial.get("norm_decay_half_life_days", 7.0), 7.0)
+        )
 
         waste_cfg = self._section("waste_model")
         self.waste_per_occupant_kg = _as_float(
@@ -149,6 +198,9 @@ class WasteSimulationModel(mesa.Model):
         )
         self.penalty_duration_steps = max(
             0, _as_int(overflow_cfg.get("penalty_duration_steps", 3), 3)
+        )
+        self.fallback_next_tps = bool(
+            overflow_cfg.get("fallback_next_tps", False)
         )
 
         river_cfg = self._section("river_pollution")
@@ -169,6 +221,9 @@ class WasteSimulationModel(mesa.Model):
         self.default_pickup_interval_days = max(
             1, _as_int(simulation.get("default_pickup_interval_days", 2), 2)
         )
+        self.burn_in_days = max(
+            0, _as_int(simulation.get("burn_in_days", 0), 0)
+        )
 
         profiles = self._section("attitude_by_zone")
         profile = profiles.get(self.zone_type)
@@ -181,13 +236,35 @@ class WasteSimulationModel(mesa.Model):
         self.attitude_std = max(0.0, _as_float(profile.get("std", 0.15), 0.15))
 
     # ----------------------------------------------------------- river helper
+    def _geometry_point(self, geom) -> tuple[float, float] | None:
+        """Ambil titik representatif (x, y) dari geometri; None bila tidak valid."""
+        if geom is None:
+            return None
+        try:
+            if pd.isna(geom):
+                return None
+        except (TypeError, ValueError):
+            pass
+        try:
+            if getattr(geom, "is_empty", False):
+                return None
+            point = geom if geom.geom_type == "Point" else geom.representative_point()
+            x, y = float(point.x), float(point.y)
+            if math.isfinite(x) and math.isfinite(y):
+                return (x, y)
+        except Exception:
+            return None
+        return None
+
     def _prepare_river_topology(self) -> None:
+        self.river_segment_centroids = {}
         if self.river_bottleneck is None or len(self.river_bottleneck) == 0:
             if self.river_bottleneck is not None:
                 self.river_bottleneck = self.river_bottleneck.copy()
             self.river_segment_ids = []
             self.downstream_map = {}
             self.river_waste_local_kg = {}
+            self.daily_river_local_kg = {}
             return
 
         rb = self.river_bottleneck
@@ -201,19 +278,28 @@ class WasteSimulationModel(mesa.Model):
             if "downstream_segment_id" in rb.columns
             else [None] * len(rb)
         )
+        geometry_values = (
+            rb.geometry.tolist() if hasattr(rb, "geometry") else [None] * len(rb)
+        )
 
         ids: list[str] = []
         downstream: dict[str, str | None] = {}
-        for raw_sid, raw_down in zip(seg_values, downstream_values):
+        for raw_sid, raw_down, geom in zip(
+            seg_values, downstream_values, geometry_values
+        ):
             sid = _clean_id(raw_sid)
             if sid is None:
                 continue
             ids.append(sid)
             downstream[sid] = _clean_id(raw_down)
+            point = self._geometry_point(geom)
+            if point is not None:
+                self.river_segment_centroids[sid] = point
 
         self.river_segment_ids = list(dict.fromkeys(ids))
         self.downstream_map = downstream
         self.river_waste_local_kg = {sid: 0.0 for sid in self.river_segment_ids}
+        self.daily_river_local_kg = {sid: 0.0 for sid in self.river_segment_ids}
 
     def compute_cumulative_river_waste(self) -> dict[str, float]:
         """Akumulasi lokal -> kumulatif hulu ke hilir dengan cycle guard."""
@@ -244,6 +330,13 @@ class WasteSimulationModel(mesa.Model):
         self.daily_overflow_waste_kg = 0.0
         self.daily_p_tps_sum = 0.0
         self.daily_p_tps_count = 0
+        self.daily_river_local_kg = {
+            str(sid): 0.0 for sid in getattr(self, "river_segment_ids", [])
+        }
+        for tps in getattr(self, "tps_agents", ()):
+            reset = getattr(tps, "reset_daily_stats", None)
+            if callable(reset):
+                reset()
 
     def get_tps(self, tps_id: str | None) -> TPSAgent | None:
         if tps_id is None:
@@ -254,15 +347,95 @@ class WasteSimulationModel(mesa.Model):
         self.daily_p_tps_sum += float(probability)
         self.daily_p_tps_count += 1
 
-    def record_tps_disposal(self, weight: float, waste_kg: float) -> None:
+    def _emit_event(
+        self,
+        *,
+        action: str,
+        weight: float,
+        waste_kg: float,
+        agent=None,
+        target_type: str | None,
+        target_id: str | None,
+        target_xy=None,
+        is_fallback: bool = False,
+    ) -> None:
+        if not (self.telemetry_enabled and not self._in_burn_in):
+            return
+        x = y = None
+        if agent is not None:
+            pos = getattr(agent, "pos", None)
+            if pos is not None:
+                try:
+                    px, py = float(pos[0]), float(pos[1])
+                    if math.isfinite(px) and math.isfinite(py):
+                        x, y = px, py
+                except (TypeError, ValueError, IndexError):
+                    pass
+        tx = ty = None
+        if target_xy is not None:
+            try:
+                px, py = float(target_xy[0]), float(target_xy[1])
+                if math.isfinite(px) and math.isfinite(py):
+                    tx, ty = px, py
+            except (TypeError, ValueError, IndexError):
+                pass
+        self._event_seq += 1
+        self._telemetry_events.append(
+            {
+                "day": int(self.day),
+                "seq": int(self._event_seq),
+                "agent_id": getattr(agent, "unique_id", None)
+                if agent is not None
+                else None,
+                "building_id": getattr(agent, "building_id", None)
+                if agent is not None
+                else None,
+                "weight": float(weight),
+                "action": str(action),
+                "waste_kg": float(waste_kg),
+                "target_type": target_type,
+                "target_id": _clean_id(target_id),
+                "is_fallback": bool(is_fallback),
+                "x": x,
+                "y": y,
+                "target_x": tx,
+                "target_y": ty,
+            }
+        )
+
+    def record_tps_disposal(
+        self,
+        weight: float,
+        waste_kg: float,
+        agent=None,
+        tps_id: str | None = None,
+        is_fallback: bool = False,
+    ) -> None:
         self.daily_waste_to_tps_kg += float(waste_kg)
         self.daily_tps_disposals += float(weight)
+        target_id = _clean_id(tps_id)
+        target_xy = None
+        tps = self.get_tps(target_id)
+        if tps is not None:
+            target_xy = getattr(tps, "pos", None)
+        self._emit_event(
+            action="tps",
+            weight=weight,
+            waste_kg=waste_kg,
+            agent=agent,
+            target_type="tps",
+            target_id=target_id,
+            target_xy=target_xy,
+            is_fallback=is_fallback,
+        )
 
     def record_river_disposal(
         self,
         weight: float,
         waste_kg: float,
         segment_id: str | None = None,
+        agent=None,
+        is_overflow: bool = False,
     ) -> None:
         self.daily_waste_to_river_kg += float(waste_kg)
         self.daily_river_disposals += float(weight)
@@ -271,10 +444,49 @@ class WasteSimulationModel(mesa.Model):
             self.river_waste_local_kg[seg] = self.river_waste_local_kg.get(seg, 0.0) + float(
                 waste_kg
             )
+            self.daily_river_local_kg[seg] = self.daily_river_local_kg.get(
+                seg, 0.0
+            ) + float(waste_kg)
+        target_xy = self.river_segment_centroids.get(seg) if seg is not None else None
+        self._emit_event(
+            action="overflow" if is_overflow else "river",
+            weight=weight,
+            waste_kg=waste_kg,
+            agent=agent,
+            target_type="river",
+            target_id=seg,
+            target_xy=target_xy,
+            is_fallback=False,
+        )
 
     def record_overflow(self, weight: float, waste_kg: float) -> None:
         self.daily_overflow_events += float(weight)
         self.daily_overflow_waste_kg += float(waste_kg)
+
+    def fallback_tps_candidates(self, agent) -> list[TPSAgent]:
+        """Kandidat TPS lain diurutkan jarak posisi agent (deterministik)."""
+        if not self.tps_agents:
+            return []
+        pos = getattr(agent, "pos", None)
+        primary = _clean_id(getattr(agent, "nearest_tps_id", None))
+        scored: list[tuple[float, int, TPSAgent]] = []
+        for order, tps in enumerate(self.tps_agents):
+            if primary is not None and str(tps.tps_id) == primary:
+                continue
+            distance = float("inf")
+            tpos = getattr(tps, "pos", None)
+            if pos is not None and tpos is not None:
+                try:
+                    dx = float(pos[0]) - float(tpos[0])
+                    dy = float(pos[1]) - float(tpos[1])
+                    value = math.hypot(dx, dy)
+                    if math.isfinite(value):
+                        distance = value
+                except (TypeError, ValueError, IndexError):
+                    distance = float("inf")
+            scored.append((distance, int(order), tps))
+        scored.sort(key=lambda item: (item[0], item[1]))
+        return [tps for _, _, tps in scored]
 
     def _mean_p_tps(self) -> float:
         if self.daily_p_tps_count <= 0:
@@ -330,11 +542,30 @@ class WasteSimulationModel(mesa.Model):
             result.append(cleaned)
         return result
 
+    def _build_neighbor_cache(self) -> None:
+        """Cache daftar tetangga + bobotnya untuk update norma sosial."""
+        n = len(self.household_agents)
+        cache = []
+        for agent in self.household_agents:
+            neighbors = tuple(
+                (self.household_agents[j], max(0.0, self.household_agents[j].weight))
+                for j in agent.neighbor_indices
+                if 0 <= j < n
+            )
+            total_weight = sum(weight for _, weight in neighbors)
+            cache.append((neighbors, total_weight))
+        self._neighbor_cache = cache
+
     def update_subjective_norms(self) -> None:
         """SN_i(t) = max(0, komponen tetangga berbobot - alpha * C_sungai)."""
         n = len(self.household_agents)
         if n == 0:
             return
+
+        cache = getattr(self, "_neighbor_cache", None)
+        if cache is None or len(cache) != n:
+            self._build_neighbor_cache()
+            cache = self._neighbor_cache
 
         cumulative = self.compute_cumulative_river_waste()
         dirty_ref = (
@@ -342,42 +573,101 @@ class WasteSimulationModel(mesa.Model):
             if self.dirty_ref_kg_per_segment > 0.0
             else 100.0
         )
+        alpha = self.dirty_river_alpha
 
-        for agent in self.household_agents:
-            neighbors = [
-                self.household_agents[j]
-                for j in agent.neighbor_indices
-                if 0 <= j < n
-            ]
+        for idx, agent in enumerate(self.household_agents):
+            neighbors, _total_weight = cache[idx]
 
             if not neighbors:
                 neighbor_component = 0.5
             else:
-                total_weight = sum(max(0.0, nb.weight) for nb in neighbors)
-                if total_weight <= 0.0:
-                    neighbor_component = 0.5
-                elif not any(nb.last_action in ("tps", "river") for nb in neighbors):
-                    neighbor_component = 0.5
-                else:
-                    tps_weight = sum(
-                        max(0.0, nb.weight)
-                        for nb in neighbors
-                        if nb.last_action == "tps"
-                    )
-                    neighbor_component = tps_weight / total_weight
+                active_weight = 0.0
+                tps_weight = 0.0
+                current_day = int(self.day)
+                for nb, weight in neighbors:
+                    action = nb.last_action
+                    if action not in ("tps", "river"):
+                        continue
+                    age = 0
+                    last_day = getattr(nb, "last_action_day", None)
+                    if last_day is not None:
+                        try:
+                            age = max(0, current_day - int(last_day))
+                        except (TypeError, ValueError):
+                            age = 0
+                    if (
+                        self.norm_action_memory_days > 0.0
+                        and age > self.norm_action_memory_days
+                    ):
+                        continue
+                    decay = 1.0
+                    if self.norm_decay_half_life_days > 0.0 and age > 0:
+                        decay = 0.5 ** (age / self.norm_decay_half_life_days)
+                    effective_weight = float(weight) * float(decay)
+                    if effective_weight <= 0.0:
+                        continue
+                    active_weight += effective_weight
+                    if action == "tps":
+                        tps_weight += effective_weight
+                neighbor_component = (
+                    tps_weight / active_weight if active_weight > 0.0 else 0.5
+                )
 
             seg = agent.nearest_river_segment_id
             if seg is None:
                 c_river = 0.0
             else:
                 waste = float(cumulative.get(str(seg), 0.0))
-                c_river = float(np.clip(waste / dirty_ref, 0.0, 1.0))
+                ratio = waste / dirty_ref
+                if ratio <= 0.0:
+                    c_river = 0.0
+                elif ratio >= 1.0:
+                    c_river = 1.0
+                else:
+                    c_river = ratio
 
-            sn = max(0.0, neighbor_component - self.dirty_river_alpha * c_river)
-            agent.subjective_norm = float(min(1.0, sn))
+            sn = neighbor_component - alpha * c_river
+            if sn <= 0.0:
+                sn = 0.0
+            elif sn > 1.0:
+                sn = 1.0
+            agent.subjective_norm = float(sn)
 
     # -------------------------------------------------------------- lifecycle
-    def step(self) -> None:
+    def _record_daily_telemetry(self) -> None:
+        day = int(self.day)
+        for tps in self.tps_agents:
+            self._tps_daily_rows.append(
+                {
+                    "day": day,
+                    "tps_id": tps.tps_id,
+                    "capacity_kg": float(tps.capacity_kg),
+                    "load_kg": float(tps.current_load_kg),
+                    "utilization_ratio": float(tps.utilization_ratio()),
+                    "status": tps.status_label(self.near_full_ratio, self.full_ratio),
+                    "accepted_kg": float(tps.daily_accepted_kg),
+                    "rejected_events": int(tps.daily_rejected_count),
+                    "pickup_events": int(1 if tps.emptied_today else 0),
+                }
+            )
+        if self.river_segment_ids:
+            cumulative = self.compute_cumulative_river_waste()
+            for sid in self.river_segment_ids:
+                self._river_daily_rows.append(
+                    {
+                        "day": day,
+                        "segment_id": sid,
+                        "local_waste_kg": float(
+                            self.river_waste_local_kg.get(sid, 0.0)
+                        ),
+                        "local_waste_kg_daily": float(
+                            self.daily_river_local_kg.get(sid, 0.0)
+                        ),
+                        "cumulative_waste_kg": float(cumulative.get(sid, 0.0)),
+                    }
+                )
+
+    def _advance_day(self) -> None:
         self.day += 1
         self.time = float(self.day)
         self._reset_daily_metrics()
@@ -399,13 +689,72 @@ class WasteSimulationModel(mesa.Model):
         if interval > 0 and self.day % interval == 0:
             self.update_subjective_norms()
 
-        # 4) Kumpulkan metrik harian.
+        # 4) Kumpulkan metrik harian (kecuali masa burn-in).
+        if self._in_burn_in:
+            return
         self.datacollector.collect(self)
+        if self.telemetry_enabled:
+            self._record_daily_telemetry()
+
+    def _finish_burn_in(self) -> None:
+        self._in_burn_in = False
+        self._burn_in_done = True
+        self.day = 0
+        self.time = 0.0
+        for agent in self.household_agents:
+            agent.total_waste_to_tps_kg = 0.0
+            agent.total_waste_to_river_kg = 0.0
+            agent.overflow_count = 0.0
+            agent.tps_disposal_count = 0.0
+            agent.river_disposal_count = 0.0
+            if agent.last_action_day is not None:
+                agent.last_action_day = 0
+        self._event_seq = 0
+        self._telemetry_events.clear()
+        self._tps_daily_rows.clear()
+        self._river_daily_rows.clear()
+        self._reset_daily_metrics()
+        self.datacollector = self._make_datacollector()
+
+    def _run_burn_in(self) -> None:
+        if self.burn_in_days <= 0:
+            self._burn_in_done = True
+            return
+        self._in_burn_in = True
+        try:
+            for _ in range(int(self.burn_in_days)):
+                self._advance_day()
+        finally:
+            self._finish_burn_in()
+
+    def step(self) -> None:
+        if self.burn_in_days > 0 and not self._burn_in_done and not self._in_burn_in:
+            self._run_burn_in()
+        self._advance_day()
 
     def run(self, days: int) -> "WasteSimulationModel":
+        if self.burn_in_days > 0 and not self._burn_in_done and not self._in_burn_in:
+            self._run_burn_in()
         for _ in range(max(0, int(days))):
             self.step()
         return self
+
+    # -------------------------------------------------------------- telemetry
+    def get_events_frame(self) -> pd.DataFrame:
+        return build_events_frame(self._telemetry_events, crs=self.spatial_crs)
+
+    def get_tps_daily_frame(self) -> pd.DataFrame:
+        return build_tps_daily_frame(self._tps_daily_rows)
+
+    def get_river_daily_frame(self) -> pd.DataFrame:
+        return build_river_daily_frame(self._river_daily_rows)
+
+    def get_telemetry_frames(self) -> dict[str, pd.DataFrame]:
+        return {
+            "events": self.get_events_frame(),
+            "tps_daily": self.get_tps_daily_frame(),
+            "river_daily": self.get_river_daily_frame(),
+        }
 
     # --------------------------------------------------------------- outputs
     def get_river_results(self) -> gpd.GeoDataFrame:

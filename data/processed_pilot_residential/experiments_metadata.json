@@ -1,0 +1,93 @@
+{
+  "generated_at": "2026-12-23T07:13:08.961254+00:00",
+  "in_dir": "data\\processed_pilot_residential",
+  "config": "D:\\ILKOM\\project abm sampah\\config\\default_params.yaml",
+  "zone_type": "residential",
+  "n_runs": 30,
+  "days": 30,
+  "base_seed": 42,
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71
+  ],
+  "backend": "threads",
+  "n_jobs": -1,
+  "duration_s": 72.2906,
+  "scenario_build_duration_s": 1.1257,
+  "duration_total_s": 73.7208,
+  "scenarios": {
+    "S0": {
+      "label": "Baseline",
+      "description": "Data dan parameter eksisting tanpa perubahan.",
+      "tps_count": 1,
+      "recommended_tps_count": 0
+    },
+    "S1": {
+      "label": "Tambah TPS",
+      "description": "Penambahan 2 TPS baru secara greedy iteratif di hotspot d_eff_tps/d_eff_sungai (kapasitas 1000 kg, jarak minimum 100 m).",
+      "tps_count": 3,
+      "recommended_tps_count": 2
+    },
+    "S2": {
+      "label": "Percepat Angkut",
+      "description": "Pickup interval seluruh TPS menjadi 1 hari.",
+      "tps_count": 1,
+      "recommended_tps_count": 0
+    },
+    "S3": {
+      "label": "Kombinasi + Edukasi",
+      "description": "S1 + S2 + kenaikan attitude mean zona 'residential' sebesar +0.15 (diklip maksimum 1.0).",
+      "tps_count": 3,
+      "recommended_tps_count": 2
+    }
+  },
+  "recommended_tps_ids": [
+    "TPS-NEW-01",
+    "TPS-NEW-02"
+  ],
+  "scenario_overrides": {
+    "s1_new_tps_count": null,
+    "s1_new_tps_capacity_kg": null,
+    "s1_min_distance_m": null
+  },
+  "counts": {
+    "households": 2629,
+    "tps_original": 1,
+    "river_segments": 13
+  },
+  "outputs": {
+    "summary": "mc_summary.csv",
+    "runs": "mc_runs.parquet",
+    "daily": "mc_daily.parquet",
+    "river_bottleneck": "mc_river_bottleneck.parquet",
+    "recommended_tps": "recommended_tps.parquet"
+  }
+}

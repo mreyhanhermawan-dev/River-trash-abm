@@ -81,6 +81,7 @@ class HouseholdAgent(mesa.Agent):
         self.storage_capacity_kg = self.model.default_storage_capacity_kg * self.weight
         self.current_waste_kg = 0.0
         self.last_action: str | None = None
+        self.last_action_day: int | None = None
         self.penalty_steps_left = 0
 
         self.neighbor_indices = tuple(int(i) for i in (neighbor_indices or ()))
@@ -111,9 +112,9 @@ class HouseholdAgent(mesa.Agent):
 
         d_tps = self.d_eff_tps
         d_river = self.d_eff_sungai
-        if not np.isfinite(d_tps):
+        if not math.isfinite(d_tps):
             pbc = 0.0
-        elif not np.isfinite(d_river):
+        elif not math.isfinite(d_river):
             pbc = 1.0 * s_tps
         else:
             total = d_tps + d_river
@@ -125,9 +126,13 @@ class HouseholdAgent(mesa.Agent):
         if self.penalty_steps_left > 0:
             pbc *= self.model.pbc_penalty_multiplier
 
-        if not np.isfinite(pbc):
+        if not math.isfinite(pbc):
             return 0.0
-        return float(np.clip(pbc, 0.0, 1.0))
+        if pbc <= 0.0:
+            return 0.0
+        if pbc >= 1.0:
+            return 1.0
+        return float(pbc)
 
     def compute_intention(self, pbc: float | None = None) -> float:
         """I_TPS = w1*ATT + w2*SN + w3*PBC."""
@@ -146,26 +151,52 @@ class HouseholdAgent(mesa.Agent):
         exponent = -self.model.sigmoid_k * (intention - self.model.sigmoid_theta)
         exponent = min(60.0, max(-60.0, exponent))
         probability = 1.0 / (1.0 + math.exp(exponent))
-        if not np.isfinite(probability):
+        if not math.isfinite(probability):
             return 0.0
-        return float(np.clip(probability, 0.0, 1.0))
+        if probability <= 0.0:
+            return 0.0
+        if probability >= 1.0:
+            return 1.0
+        return float(probability)
 
     # -------------------------------------------------------------- lifecycle
-    def _dispose_to_tps(self, tps, waste_kg: float) -> None:
+    def _dispose_to_tps(self, tps, waste_kg: float, is_fallback: bool = False) -> None:
         self.last_action = "tps"
+        self.last_action_day = int(getattr(self.model, "day", 0))
         self.total_waste_to_tps_kg += waste_kg
         self.tps_disposal_count += self.weight
-        self.model.record_tps_disposal(self.weight, waste_kg)
+        self.model.record_tps_disposal(
+            self.weight,
+            waste_kg,
+            agent=self,
+            tps_id=getattr(tps, "tps_id", None),
+            is_fallback=is_fallback,
+        )
 
-    def _dispose_to_river(self, waste_kg: float) -> None:
+    def _dispose_to_river(self, waste_kg: float, overflow: bool = False) -> None:
         self.last_action = "river"
+        self.last_action_day = int(getattr(self.model, "day", 0))
         self.total_waste_to_river_kg += waste_kg
         self.river_disposal_count += self.weight
         self.model.record_river_disposal(
             self.weight,
             waste_kg,
             self.nearest_river_segment_id,
+            agent=self,
+            is_overflow=overflow,
         )
+
+    def _try_fallback_tps(self, waste_kg: float):
+        """Coba TPS terdekat berikutnya bila TPS terdekat menolak (opsional)."""
+        candidates_fn = getattr(self.model, "fallback_tps_candidates", None)
+        if candidates_fn is None or not getattr(self.model, "fallback_next_tps", False):
+            return None
+        for candidate in candidates_fn(self):
+            if candidate is None:
+                continue
+            if candidate.accept_waste(waste_kg):
+                return candidate
+        return None
 
     def step(self) -> None:
         was_penalized = self.penalty_steps_left > 0
@@ -185,11 +216,15 @@ class HouseholdAgent(mesa.Agent):
                 if tps is not None and tps.accept_waste(waste_kg):
                     self._dispose_to_tps(tps, waste_kg)
                 elif tps is not None:
-                    # TPS terdekat ada tetapi penuh/overflow -> paksa ke sungai.
-                    self._dispose_to_river(waste_kg)
-                    self.overflow_count += self.weight
-                    self.model.record_overflow(self.weight, waste_kg)
-                    overflowed = True
+                    fallback = self._try_fallback_tps(waste_kg)
+                    if fallback is not None:
+                        self._dispose_to_tps(fallback, waste_kg, is_fallback=True)
+                    else:
+                        # TPS terdekat & kandidat berikutnya penuh -> paksa ke sungai.
+                        self._dispose_to_river(waste_kg, overflow=True)
+                        self.overflow_count += self.weight
+                        self.model.record_overflow(self.weight, waste_kg)
+                        overflowed = True
                 else:
                     # Tidak ada TPS sama sekali: tidak ada kapasitas yang bisa overflow.
                     self._dispose_to_river(waste_kg)
@@ -214,6 +249,7 @@ class TPSAgent(mesa.Agent):
         tps_id,
         capacity_kg: float,
         pickup_interval: int,
+        pos=None,
     ) -> None:
         super().__init__(model)
         self.tps_id = str(tps_id)
@@ -223,10 +259,27 @@ class TPSAgent(mesa.Agent):
         self.capacity_kg = float(max(capacity, 1e-9))
         interval = int(_as_float(pickup_interval, float(model.default_pickup_interval_days)))
         self.pickup_interval = max(1, interval)
+        self.pos = pos
 
         self.current_load_kg = 0.0
         self.overflow_events_total = 0
         self.total_accepted_kg = 0.0
+        self.daily_accepted_kg = 0.0
+        self.daily_rejected_count = 0
+        self.emptied_today = False
+
+    def reset_daily_stats(self) -> None:
+        self.daily_accepted_kg = 0.0
+        self.daily_rejected_count = 0
+        self.emptied_today = False
+
+    def status_label(self, near_full_ratio: float = 0.8, full_ratio: float = 1.0) -> str:
+        ratio = self.utilization_ratio()
+        if ratio >= float(full_ratio):
+            return "full"
+        if ratio >= float(near_full_ratio):
+            return "near_full"
+        return "normal"
 
     def status_factor(self, near_full_ratio: float = 0.8, full_ratio: float = 1.0) -> float:
         if self.capacity_kg <= 0.0:
@@ -243,8 +296,10 @@ class TPSAgent(mesa.Agent):
         if self.current_load_kg + amount <= self.capacity_kg + 1e-9:
             self.current_load_kg += amount
             self.total_accepted_kg += amount
+            self.daily_accepted_kg += amount
             return True
         self.overflow_events_total += 1
+        self.daily_rejected_count += 1
         return False
 
     def empty(self) -> None:
@@ -270,4 +325,5 @@ class SanitationAgent(mesa.Agent):
         for tps in self.model.tps_agents:
             if tps.pickup_interval > 0 and day % tps.pickup_interval == 0:
                 tps.empty()
+                tps.emptied_today = True
                 self.total_pickups += 1

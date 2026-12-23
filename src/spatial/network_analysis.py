@@ -109,25 +109,67 @@ def add_effective_length(G, beta: float = 5.0):
     return G
 
 
+def _effective_length_of(data, beta: float = 5.0) -> float:
+    grade = _as_float(data.get("grade", 0.0), 0.0)
+    length = _as_float(data.get("length", 0.0), 0.0)
+    if length < 0.0:
+        length = 0.0
+    return length * (1.0 + float(beta) * max(0.0, grade))
+
+
 def _to_effective_digraph(G, beta: float = 5.0) -> nx.DiGraph:
-    """Bangun DiGraph ringan; edge paralel (u, v) memakai effective_length minimum."""
-    add_effective_length(G, beta)
+    """Bangun DiGraph ringan tanpa memutasi ``G``.
+
+    Edge paralel (u, v) memakai ``effective_length`` minimum. Graf undirected
+    diperlakukan sebagai dua arah agar Dijkstra terbalik tetap benar.
+    """
     D = nx.DiGraph()
     D.add_nodes_from(G.nodes(data=True))
-    for u, v, data in G.edges(data=True):
-        w = _as_float(data.get("effective_length", 0.0), 0.0)
+
+    def _add(u, v, data):
+        w = _effective_length_of(data, beta)
         if w < 0.0:
-            continue
+            return
+        candidate = {"effective_length": w}
+        if "geometry" in data:
+            candidate["geometry"] = data["geometry"]
         if D.has_edge(u, v):
             if w < D[u][v]["effective_length"]:
-                D[u][v]["effective_length"] = w
+                D[u][v].update(candidate)
         else:
-            D.add_edge(u, v, effective_length=w)
+            D.add_edge(u, v, **candidate)
+
+    if G.is_directed():
+        for u, v, data in G.edges(data=True):
+            _add(u, v, data)
+    else:
+        for u, v, data in G.edges(data=True):
+            _add(u, v, data)
+            _add(v, u, data)
     return D
 
 
-def _multi_source_dijkstra_with_offsets(G_rev, sources, weight: str = "effective_length"):
-    """Multi-source Dijkstra dengan offset awal; return (dist_map, source_map)."""
+def _multi_source_dijkstra_with_offsets(
+    G_rev,
+    sources,
+    weight: str = "effective_length",
+    cutoff: float | None = None,
+):
+    """Multi-source Dijkstra dengan offset awal; return (dist_map, source_map).
+
+    Jika ``cutoff`` diberikan, node dengan jarak > cutoff tidak dikembalikan.
+    """
+    max_dist = float("inf")
+    if cutoff is not None:
+        try:
+            max_dist = float(cutoff)
+        except (TypeError, ValueError):
+            max_dist = float("inf")
+        if math.isnan(max_dist):
+            max_dist = float("inf")
+        if max_dist < 0.0:
+            return {}, {}
+
     dist_map: dict = {}
     source_map: dict = {}
     heap: list = []
@@ -136,7 +178,7 @@ def _multi_source_dijkstra_with_offsets(G_rev, sources, weight: str = "effective
         if _is_missing_node(node) or node not in G_rev:
             continue
         off = _as_float(offset, float("nan"))
-        if not np.isfinite(off):
+        if not np.isfinite(off) or off > max_dist:
             continue
         if off < dist_map.get(node, float("inf")):
             dist_map[node] = off
@@ -148,11 +190,15 @@ def _multi_source_dijkstra_with_offsets(G_rev, sources, weight: str = "effective
         d, _, u, src = heapq.heappop(heap)
         if d > dist_map.get(u, float("inf")):
             continue
+        if d > max_dist:
+            break
         for _, v, data in G_rev.edges(u, data=True):
             w = _as_float(data.get(weight, 0.0), 0.0)
             if w < 0.0:
                 continue
             nd = d + w
+            if nd > max_dist + 1e-9:
+                continue
             if nd < dist_map.get(v, float("inf")):
                 dist_map[v] = nd
                 source_map[v] = src

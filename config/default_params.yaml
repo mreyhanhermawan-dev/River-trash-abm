@@ -22,6 +22,8 @@ spatial:
   isolated_euclidean_factor: 1.3
   min_river_segment_m: 5.0
   norm_update_interval_days: 7
+  norm_action_memory_days: 14
+  norm_decay_half_life_days: 7
 
 attitude_by_zone:
   dense:
@@ -34,6 +36,7 @@ attitude_by_zone:
 overflow_feedback:
   pbc_penalty_multiplier: 0.5
   penalty_duration_steps: 3
+  fallback_next_tps: false
 
 river_pollution:
   dirty_ref_kg_per_segment: 100.0
@@ -53,3 +56,11 @@ simulation:
   default_storage_capacity_kg: 7.5
   default_tps_capacity_kg: 1000.0
   default_pickup_interval_days: 2
+  burn_in_days: 0
+
+scenarios:
+  s1_new_tps_count: 2
+  s1_new_tps_capacity_kg: 1000.0
+  s1_min_distance_m: 100.0
+  s2_pickup_interval_days: 1
+  s3_attitude_boost: 0.15

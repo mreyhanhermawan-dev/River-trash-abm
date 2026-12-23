@@ -164,6 +164,16 @@ def run_simulation(
     households_out.to_parquet(in_dir / "sim_households.parquet", index=False)
     river_out.to_parquet(in_dir / "sim_river_bottleneck.parquet", index=False)
 
+    events_frame = model.get_events_frame()
+    tps_daily_frame = model.get_tps_daily_frame()
+    river_daily_frame = model.get_river_daily_frame()
+    if not events_frame.empty:
+        events_frame.to_parquet(in_dir / "sim_events.parquet", index=False)
+    if not tps_daily_frame.empty:
+        tps_daily_frame.to_parquet(in_dir / "sim_tps_daily.parquet", index=False)
+    if not river_daily_frame.empty:
+        river_daily_frame.to_parquet(in_dir / "sim_river_daily.parquet", index=False)
+
     summary = model.get_summary()
     summary["in_dir"] = str(in_dir)
     summary["days_requested"] = int(days_run)
@@ -172,6 +182,9 @@ def run_simulation(
         "daily": "sim_daily.parquet",
         "households": "sim_households.parquet",
         "river_bottleneck": "sim_river_bottleneck.parquet",
+        "events": "sim_events.parquet",
+        "tps_daily": "sim_tps_daily.parquet",
+        "river_daily": "sim_river_daily.parquet",
     }
     (in_dir / "sim_summary.json").write_text(
         json.dumps(summary, indent=2, default=_json_default),
