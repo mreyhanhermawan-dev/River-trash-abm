@@ -28,13 +28,15 @@ from ..spatial.network_analysis import (
     _resolve_node_map,
     _to_effective_digraph,
 )
+from ..utils import json_default as _json_default
 
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "config" / "default_params.yaml"
+V23_CONFIG = PROJECT_ROOT / "config" / "default_params_v2_3.yaml"
 
-VALID_SCENARIOS = ("S0", "S1", "S2", "S3")
+VALID_SCENARIOS = ("S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7")
 ACTIVE_RECOMMENDED_SCENARIOS = {"S1", "S3"}
 
 RISK_LEVELS = ("Low", "Medium", "High", "Critical")
@@ -86,6 +88,29 @@ TPS_METADATA_COLUMNS = [
 
 
 # --------------------------------------------------------------------------- utils
+def _resolve_config_path(in_dir, config_path=None) -> Path:
+    """Config folder v2.3 otomatis; fallback legacy v1.5 untuk kompatibilitas."""
+    if config_path is not None:
+        return Path(config_path)
+    folder = Path(in_dir)
+    for name in ("experiments_metadata.json", "region_metadata.json"):
+        try:
+            data = json.loads((folder / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if str(data.get("model_version", "")).strip() == "v2.3":
+            return V23_CONFIG if V23_CONFIG.exists() else DEFAULT_CONFIG
+    try:
+        import pyarrow.parquet as pq
+
+        cols = set(pq.read_schema(folder / "households_spatial.parquet").names)
+        if "drain_source" in cols or "d_eff_selokan" in cols:
+            return V23_CONFIG if V23_CONFIG.exists() else DEFAULT_CONFIG
+    except Exception as exc:
+        logger.debug("Deteksi versi folder %s gagal: %s", folder, exc)
+    return DEFAULT_CONFIG
+
+
 def _load_config(config_path=DEFAULT_CONFIG) -> dict:
     path = Path(config_path)
     if not path.exists():
@@ -135,7 +160,8 @@ def _as_geodataframe(obj, crs=None) -> gpd.GeoDataFrame:
 def _geometry_name(gdf: gpd.GeoDataFrame) -> str:
     try:
         return gdf.geometry.name
-    except Exception:
+    except (AttributeError, TypeError, ValueError) as exc:
+        logger.debug("Nama kolom geometri tidak ditemukan, fallback 'geometry': %s", exc)
         return "geometry"
 
 
@@ -191,16 +217,6 @@ def _clean_scalar(value):
     return str(value)
 
 
-def _json_default(value):
-    if isinstance(value, (np.generic,)):
-        return value.item()
-    if isinstance(value, (datetime, date, pd.Timestamp)):
-        return value.isoformat()
-    if isinstance(value, Path):
-        return str(value)
-    return str(value)
-
-
 def _validate_strict_json(path: Path) -> None:
     def _reject_constant(token):
         raise ValueError(f"Token JSON tidak valid ditemukan: {token!r}")
@@ -230,7 +246,7 @@ def sanitize_for_geojson(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     if not isinstance(gdf, gpd.GeoDataFrame):
         gdf = _as_geodataframe(gdf)
     if gdf.crs is None:
-        raise ValueError("GeoDataFrame tidak punya CRS; set CSR sebelum sanitasi/write GeoJSON")
+        raise ValueError("GeoDataFrame tidak punya CRS; set CRS sebelum sanitasi/write GeoJSON")
     out = _reproject_4326(gdf)
     geom_name = _geometry_name(out)
 
@@ -281,7 +297,8 @@ def write_geojson(gdf: gpd.GeoDataFrame, out_path) -> Path:
                 geom_json = None
             else:
                 geom_json = mapping(geom)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Geometri fitur dilewati karena gagal dimapping: %s", exc)
             geom_json = None
         props = {}
         for col in clean.columns:
@@ -515,8 +532,8 @@ def build_recommended_tps(
     if isinstance(base_crs, str):
         try:
             base_crs = CRS.from_user_input(base_crs)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("CRS string %r tidak valid, memakai apa adanya: %s", base_crs, exc)
 
     source_frames = []
     for frame in (tps, recommended_tps):
@@ -653,7 +670,8 @@ def _graph_crs(g) -> CRS | None:
         return None
     try:
         return CRS.from_user_input(raw)
-    except Exception:
+    except Exception as exc:
+        logger.debug("CRS graf %r tidak valid: %s", raw, exc)
         return None
 
 
@@ -664,7 +682,8 @@ def _resolve_crs_context(g, tps) -> tuple[CRS, CRS]:
     try:
         if tps is not None and getattr(tps, "crs", None) is not None:
             tps_crs = CRS.from_user_input(tps.crs)
-    except Exception:
+    except Exception as exc:
+        logger.debug("CRS TPS tidak valid: %s", exc)
         tps_crs = None
 
     if graph_crs is None:
@@ -708,15 +727,16 @@ def _resolve_crs_context(g, tps) -> tuple[CRS, CRS]:
             if tps_crs is not None and tps_crs != graph_crs:
                 gs = gpd.GeoSeries(pts, crs=tps_crs).to_crs(graph_crs)
                 pts = list(gs)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Reproyeksi geometri TPS gagal: %s", exc)
             pts = []
     try:
         if pts:
             working = gpd.GeoSeries(pts, crs=graph_crs).estimate_utm_crs()
             if working is not None:
                 return graph_crs, CRS.from_user_input(working)
-    except Exception:  # pragma: no cover - fallback ekstrem
-        pass
+    except Exception as exc:  # pragma: no cover - fallback ekstrem
+        logger.debug("estimate_utm_crs gagal, memakai AEQD fallback: %s", exc)
     # Fallback terakhir: lokal AEQD di titik pertama (tetap satuan meter).
     lon, lat = (pts[0].x, pts[0].y) if pts else (0.0, 0.0)
     working = CRS.from_proj4(
@@ -804,7 +824,8 @@ def compute_tps_isochrones(
                 projected = gpd.GeoSeries(raw_points, crs=working_crs)
             for node, point in zip(raw_nodes, projected):
                 node_xy[node] = point
-        except Exception:
+        except Exception as exc:
+            logger.debug("Reproyeksi node graf gagal, memakai koordinat asli: %s", exc)
             for node, point in zip(raw_nodes, raw_points):
                 node_xy[node] = point
 
@@ -838,28 +859,40 @@ def compute_tps_isochrones(
 
     # Edge D (arah asli) dengan geometri dalam CRS proyeksi lokal.
     edge_records = []
+    pending_edges = []
+    pending_geoms = []
     for u, v, data in D.edges(data=True):
         geom = data.get("geometry")
-        work_geom = None
         if geom is not None and not getattr(geom, "is_empty", True):
-            try:
-                if graph_crs != working_crs:
-                    work_geom = gpd.GeoSeries([geom], crs=graph_crs).to_crs(
-                        working_crs
-                    ).iloc[0]
-                else:
-                    work_geom = geom
-            except Exception:
-                work_geom = None
+            if graph_crs != working_crs:
+                edge_records.append((u, v, None))
+                pending_edges.append(len(edge_records) - 1)
+                pending_geoms.append(geom)
+                continue
+            edge_records.append((u, v, geom))
+        else:
+            edge_records.append((u, v, None))
+    if pending_geoms:
+        try:
+            transformed = gpd.GeoSeries(pending_geoms, crs=graph_crs).to_crs(
+                working_crs
+            )
+            for idx, geom in zip(pending_edges, transformed):
+                u, v, _ = edge_records[idx]
+                edge_records[idx] = (u, v, geom)
+        except Exception as exc:
+            logger.debug("Reproyeksi batch geometri edge gagal: %s", exc)
+    for idx, (u, v, work_geom) in enumerate(edge_records):
         if work_geom is None or getattr(work_geom, "is_empty", True):
             if u in node_xy and v in node_xy:
                 try:
                     work_geom = LineString(
                         [(node_xy[u].x, node_xy[u].y), (node_xy[v].x, node_xy[v].y)]
                     )
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Pembuatan LineString fallback gagal: %s", exc)
                     work_geom = None
-        edge_records.append((u, v, work_geom))
+            edge_records[idx] = (u, v, work_geom)
 
     rows = []
     for threshold in distances:
@@ -933,7 +966,7 @@ def export_all_gis(
     in_dir,
     out_dir=None,
     scenario: str = "S0",
-    config_path=DEFAULT_CONFIG,
+    config_path=None,
     distances_m=None,
     beta: float | None = None,
 ) -> dict[str, Path]:
@@ -942,6 +975,7 @@ def export_all_gis(
     in_dir = Path(in_dir)
     if not in_dir.exists():
         raise FileNotFoundError(f"Folder input tidak ditemukan: {in_dir}")
+    config_path = _resolve_config_path(in_dir, config_path)
     if out_dir is None:
         out_dir = in_dir / "exports"
     else:

@@ -13,6 +13,7 @@ from shapely.geometry import LineString, Point
 from src.experiments.analysis import (
     build_convergence_frame,
     build_paired_differences_frame,
+    build_scenario_coverage,
     paired_diff_stats,
 )
 from src.experiments.sensitivity import (
@@ -166,6 +167,24 @@ def test_model_telemetry_disabled_has_no_rows(tmp_path):
     assert model.get_river_daily_frame().empty
 
 
+# ------------------------------------------------------------------- recency
+def test_initial_waste_in_range_and_summary_total():
+    model = WasteSimulationModel(
+        _single_household(),
+        _single_tps(),
+        _empty_river(),
+        _params(),
+        zone_type="dense",
+        seed=42,
+    )
+    agent = model.household_agents[0]
+    cap = float(agent.storage_capacity_kg)
+    assert 0.0 <= agent.current_waste_kg <= cap
+    summary = model.get_summary()
+    assert "total_waste_initial_kg" in summary
+    assert summary["total_waste_initial_kg"] == pytest.approx(
+        sum(float(a.current_waste_kg) for a in model.household_agents)
+    )
 # ------------------------------------------------------------------- recency
 def test_update_subjective_norms_recency_decay():
     rows = [
@@ -335,6 +354,54 @@ def test_validate_tps_availability_requires_point_in_aoi():
 
 
 # ---------------------------------------------------------------- analysis
+def test_build_scenario_coverage_pmedian_and_threshold():
+    import types
+
+    class FakeSpec:
+        def __init__(self, values):
+            self.households_spatial = gpd.GeoDataFrame(
+                {"d_eff_tps": values}, geometry=gpd.GeoSeries([], crs=32748), crs=32748
+            )
+
+    spec = FakeSpec([10.0, 20.0, 60.0, 100.0, float("inf")])
+    frame = build_scenario_coverage({"S0": spec})
+    row = frame.iloc[0]
+    assert row["n_households"] == 4
+    assert row["n_within_threshold"] == 2  # 10, 20 <= 50
+    assert row["coverage_pct"] == pytest.approx(50.0)
+    assert row["median_d_eff_tps"] == pytest.approx(40.0)
+    assert row["n_within_median"] == 2  # 10, 20 <= 40
+    assert row["p_median_coverage_pct"] == pytest.approx(50.0)
+
+
+def test_detect_bottleneck_candidates_preserves_cross_downstream():
+    from src.spatial.bottleneck import detect_bottleneck_candidates
+
+    rivers = gpd.GeoDataFrame(
+        {
+            "river_id": ["R1", "R2"],
+            "part_id": [0, 0],
+            "segment_id": ["A", "B"],
+            "segment_seq": [0, 0],
+            "length_m": [100.0, 100.0],
+            "elev_start": [0.0, 0.0],
+            "elev_end": [0.0, 0.0],
+            "downstream_segment_id": ["B", None],
+            "is_bottleneck_candidate": [False, False],
+            "bottleneck_enabled": [True, True],
+        },
+        geometry=[
+            LineString([(0, 0), (100, 0)]),
+            LineString([(100, 0), (200, 0)]),
+        ],
+        crs=32748,
+    )
+    out = detect_bottleneck_candidates(rivers, has_dem=False, slope_threshold=0.01)
+    down = dict(zip(out["segment_id"], out["downstream_segment_id"]))
+    assert down["A"] == "B"
+    assert pd.isna(down["B"]) or down["B"] is None
+
+
 def test_build_convergence_and_paired_differences():
     runs_df = pd.DataFrame(
         {
@@ -376,7 +443,7 @@ def test_run_sensitivity_analysis_tiny():
         base_seed=42,
     )
     assert list(result.columns) == SENSITIVITY_COLUMNS
-    assert len(result) == 1 + 3 * 2
+    assert len(result) == 1 + 7 * 2  # baseline + 7 parameter x 2 kondisi
     assert result.iloc[0]["parameter"] == "baseline"
 
 

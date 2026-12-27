@@ -1315,8 +1315,11 @@ def test_dashboard_apptest_smoke():
     at.run()
     assert not at.exception
     assert len(at.tabs) == 4
-    assert len(at.sidebar.checkbox) == 5
-    assert len(at.sidebar.slider) >= 6
+    # 5 layer checkbox + randomize_initial_storage (v2.3)
+    assert len(at.sidebar.checkbox) == 6
+    assert len(at.sidebar.slider) >= 9
+    assert len(at.sidebar.selectbox) >= 3  # folder, skenario, rain_mode
+    assert any("Parameter v2.3" in (el.value or "") for el in at.subheader)
     labels = [el.label for el in at.get("download_button")]
     assert any("risk_map.geojson" in label for label in labels)
     assert any("mc_summary.csv" in label for label in labels)
@@ -1359,3 +1362,15 @@ def test_dashboard_apptest_smoke():
         if "mc_summary.csv" in el.label
     ]
     assert mc_buttons_proc and getattr(mc_buttons_proc[0], "disabled", False) is True
+
+    # Pilot v2.3 (jika folder tersedia): S0-S7, KPI dinamis, panel v2.3.
+    if "processed_pilot_dense_v2.3" in idx_by_name:
+        at.sidebar.selectbox[0].select_index(
+            idx_by_name["processed_pilot_dense_v2.3"]
+        ).run()
+        assert not at.exception
+        scenario_opts = [opt for opt in at.sidebar.selectbox[1].options]
+        assert any(str(opt).startswith("S7") for opt in scenario_opts)
+        assert any("Parameter v2.3" in (el.value or "") for el in at.subheader)
+        # Mode KPI dinamis tersedia untuk output v2.3.
+        assert any(el.label == "Mode KPI" for el in at.radio)

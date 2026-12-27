@@ -148,12 +148,30 @@ def detect_bottleneck_candidates(
         else:
             rid = str(sub.iloc[0].get("river_id", ""))
             seg_ids = [f"{rid}_{i}" for i in range(n)]
-        downstream = seg_ids[1:] + [None]
+        # Pertahankan downstream asli (bisa merangkai lintas river_id); untuk
+        # yang kosong, pakai urutan segmen berikutnya dalam rantai ini.
+        if "downstream_segment_id" in sub.columns:
+            orig_down = sub["downstream_segment_id"].tolist()
+            downstream: list = []
+            for i, sid in enumerate(seg_ids):
+                nxt = seg_ids[i + 1] if i + 1 < len(seg_ids) else None
+                raw = orig_down[i] if i < len(orig_down) else None
+                if raw is not None and not pd.isna(raw):
+                    downstream.append(raw)
+                else:
+                    downstream.append(nxt)
+        else:
+            downstream = seg_ids[1:] + [None]
         sub["downstream_segment_id"] = pd.Series(downstream, index=sub.index, dtype="object")
 
         if has_dem:
             finite = np.isfinite(flow_slope)
-            cand = np.where(finite, np.abs(flow_slope) < float(slope_threshold), False)
+            len_ok = np.isfinite(length) & (length >= 50.0)
+            cand = np.where(
+                finite & len_ok & (np.abs(flow_slope) < float(slope_threshold)),
+                True,
+                False,
+            )
             sub["is_bottleneck_candidate"] = cand.astype(bool)
             sub["bottleneck_enabled"] = True
         else:

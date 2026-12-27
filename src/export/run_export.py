@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 from pathlib import Path
 
-from .gis_exporter import DEFAULT_CONFIG, VALID_SCENARIOS, export_all_gis
+from .gis_exporter import VALID_SCENARIOS, export_all_gis
 
 logger = logging.getLogger("export")
 
@@ -26,8 +27,8 @@ def parse_distances(value) -> list[float] | None:
             raise ValueError(
                 f"distances-m tidak valid: {part!r}; contoh format: 50,100,200"
             ) from exc
-        if not num > 0:
-            raise ValueError(f"distances-m harus > 0: {part!r}")
+        if not math.isfinite(num) or num <= 0:
+            raise ValueError(f"distances-m harus > 0 dan finite: {part!r}")
         distances.append(num)
     if not distances:
         raise ValueError("distances-m kosong; contoh format: 50,100,200")
@@ -56,8 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--config",
-        default=str(DEFAULT_CONFIG),
-        help="Path config YAML (default: config/default_params.yaml)",
+        default=None,
+        help="Path config YAML (default: otomatis sesuai versi folder input)",
     )
     parser.add_argument(
         "--distances-m",

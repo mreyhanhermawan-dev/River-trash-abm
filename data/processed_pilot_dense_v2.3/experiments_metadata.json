@@ -1,0 +1,147 @@
+{
+  "generated_at": "2026-12-26T07:13:19.424890+00:00",
+  "in_dir": "data\\processed_pilot_dense_v2.3",
+  "config": "config/default_params_v2_3.yaml",
+  "zone_type": "dense",
+  "model_version": "v2.3",
+  "n_runs": 30,
+  "days": 30,
+  "base_seed": 42,
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71
+  ],
+  "backend": "sequential",
+  "n_jobs": 1,
+  "duration_s": 146.5825,
+  "scenario_build_duration_s": 1.2501,
+  "duration_total_s": 150.0347,
+  "scenarios": {
+    "S0": {
+      "label": "Baseline",
+      "description": "Data dan parameter eksisting tanpa perubahan.",
+      "tps_count": 2,
+      "recommended_tps_count": 0,
+      "model_version": "v2.3",
+      "rain_mode": "off",
+      "trash_rack_efficiency": 0.0
+    },
+    "S1": {
+      "label": "Tambah TPS",
+      "description": "Penambahan 2 TPS baru secara greedy iteratif di hotspot d_eff_tps/d_eff_sungai (kapasitas 1000 kg, jarak minimum 100 m).",
+      "tps_count": 4,
+      "recommended_tps_count": 2,
+      "model_version": "v2.3",
+      "rain_mode": "off",
+      "trash_rack_efficiency": 0.0
+    },
+    "S2": {
+      "label": "Percepat Angkut",
+      "description": "Pickup interval seluruh TPS menjadi 1 hari.",
+      "tps_count": 2,
+      "recommended_tps_count": 0,
+      "model_version": "v2.3",
+      "rain_mode": "off",
+      "trash_rack_efficiency": 0.0
+    },
+    "S3": {
+      "label": "Kombinasi + Edukasi",
+      "description": "S1 + S2 + kenaikan attitude mean zona 'dense' sebesar +0.15 (diklip maksimum 1.0).",
+      "tps_count": 4,
+      "recommended_tps_count": 2,
+      "model_version": "v2.3",
+      "rain_mode": "off",
+      "trash_rack_efficiency": 0.0
+    },
+    "S4": {
+      "label": "Perluasan Gerobak",
+      "description": "Cakupan layanan gerobak door-to-door 100%, baseline kering, tanpa trash rack.",
+      "tps_count": 2,
+      "recommended_tps_count": 0,
+      "model_version": "v2.3",
+      "rain_mode": "off",
+      "trash_rack_efficiency": 0.0
+    },
+    "S5": {
+      "label": "Baseline + Hujan",
+      "description": "Baseline kering diganti hujan stokastik tanpa trash rack.",
+      "tps_count": 2,
+      "recommended_tps_count": 0,
+      "model_version": "v2.3",
+      "rain_mode": "stochastic",
+      "trash_rack_efficiency": 0.0
+    },
+    "S6": {
+      "label": "Baseline + Hujan + Trash Rack",
+      "description": "Baseline dengan hujan stokastik dan trash rack efficiency 0.75.",
+      "tps_count": 2,
+      "recommended_tps_count": 0,
+      "model_version": "v2.3",
+      "rain_mode": "stochastic",
+      "trash_rack_efficiency": 0.75
+    },
+    "S7": {
+      "label": "Gerobak + Trash Rack + Hujan",
+      "description": "Cakupan gerobak door-to-door 100%, hujan stokastik, dan trash rack efficiency 0.75.",
+      "tps_count": 2,
+      "recommended_tps_count": 0,
+      "model_version": "v2.3",
+      "rain_mode": "stochastic",
+      "trash_rack_efficiency": 0.75
+    }
+  },
+  "recommended_tps_ids": [
+    "TPS-NEW-01",
+    "TPS-NEW-02"
+  ],
+  "scenario_overrides": {
+    "s1_new_tps_count": null,
+    "s1_new_tps_capacity_kg": null,
+    "s1_min_distance_m": null
+  },
+  "counts": {
+    "households": 559,
+    "tps_original": 2,
+    "river_segments": 49
+  },
+  "outputs": {
+    "summary": "mc_summary.csv",
+    "runs": "mc_runs.parquet",
+    "daily": "mc_daily.parquet",
+    "river_bottleneck": "mc_river_bottleneck.parquet",
+    "recommended_tps": "recommended_tps.parquet",
+    "convergence": "mc_convergence.parquet",
+    "paired_diffs": "mc_paired_diffs.parquet",
+    "scenario_coverage": "scenario_coverage.parquet",
+    "sensitivity": "sensitivity.csv",
+    "sensitivity_summary": "sensitivity_summary.csv"
+  }
+}

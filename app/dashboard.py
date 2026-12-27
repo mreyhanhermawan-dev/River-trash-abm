@@ -9,6 +9,7 @@ import atexit
 import copy
 import hashlib
 import json
+import logging
 import math
 import shutil
 import sys
@@ -21,7 +22,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-import folium  # noqa: E402
 import geopandas as gpd  # noqa: E402
 import numpy as np  # noqa: E402
 import osmnx as ox  # noqa: E402
@@ -30,8 +30,9 @@ import plotly.graph_objects as go  # noqa: E402
 import rasterio  # noqa: E402
 import streamlit as st  # noqa: E402
 import yaml  # noqa: E402
-from shapely.geometry import mapping  # noqa: E402
 from streamlit_folium import st_folium  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 from src.data_pipeline.pipeline import run_pipeline  # noqa: E402
 from src.data_pipeline.schema import validate_layer  # noqa: E402
@@ -45,28 +46,65 @@ from src.export.gis_exporter import (  # noqa: E402
     export_all_gis,
     load_bottleneck_frame,
 )
-from src.simulation.model import WasteSimulationModel  # noqa: E402
+from src.simulation.model import WasteSimulationModel, resolve_model_version  # noqa: E402
 from src.simulation.run_sim import run_simulation  # noqa: E402
 from src.simulation.scenarios import build_scenarios  # noqa: E402
-from src.spatial.network_analysis import compute_spatial_distances  # noqa: E402
-from src.spatial.run_spatial import run_spatial
-from src.regions import DEFAULT_REGIONS_ROOT, read_region_metadata, split_aoi_by_region
+from src.spatial.network_analysis import (  # noqa: E402
+    compute_drain_distances,
+    compute_spatial_distances,
+)
+from src.spatial.run_spatial import run_spatial  # noqa: E402
+from src.regions import (  # noqa: E402
+    DEFAULT_REGIONS_ROOT,
+    read_region_metadata,
+    read_zone_type,
+    split_aoi_by_region,
+)
 from src.simulation.telemetry import ensure_events_coords  # noqa: E402
+from app.ui.adapters import (  # noqa: E402
+    detect_model_version,
+    finite as _finite,
+    finite_or,
+    fmt_num,
+    normalize_tpb_weights,
+)
+from app.ui.map_gis import (  # noqa: E402
+    MAX_RISK_POINTS,
+    TOP_RISK_POINTS,
+    build_folium_map,
+    sample_risk_points,  # re-export API publik (dipakai test)
+)
+from app.ui.map_anim import (  # noqa: E402
+    build_animated_event_map,
+    build_day_activity_figure as get_day_activity_figure,
+)
+from app.ui.panels import (  # noqa: E402
+    render_action_panel,
+    render_kpis,
+    render_live_result,
+    render_tps_progress,
+    render_warning_banners,
+)
+from app.ui.sidebar import (  # noqa: E402
+    SCENARIO_LABELS,
+    render_sidebar,
+)
 
-CONFIG_PATH = PROJECT_ROOT / "config" / "default_params.yaml"
-DATA_DIR = PROJECT_ROOT / "data"
-VALID_SCENARIOS = ("S0", "S1", "S2", "S3")
-SCENARIO_LABELS = {
-    "S0": "S0 — Baseline",
-    "S1": "S1 — Tambah TPS",
-    "S2": "S2 — Percepat Angkut",
-    "S3": "S3 — Kombinasi + Edukasi",
+CONFIG_PATH = PROJECT_ROOT / "config" / "default_params_v2_3.yaml"
+LEGACY_CONFIG_PATH = PROJECT_ROOT / "config" / "default_params.yaml"
+VALID_SCENARIOS = ("S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7")
+SCENARIO_COLORS = {
+    "S0": "#7f7f7f",
+    "S1": "#2ca02c",
+    "S2": "#1f77b4",
+    "S3": "#9467bd",
+    "S4": "#ff7f0e",
+    "S5": "#17becf",
+    "S6": "#e377c2",
+    "S7": "#bcbd22",
 }
 ZONE_TYPES = ("dense", "residential")
-MAX_RISK_POINTS = 3000
-TOP_RISK_POINTS = 1000
 LARGE_FOLDER_THRESHOLD = 5000
-ISOCHRONE_COLORS = {50: "#1f77b4", 100: "#ff7f0e", 200: "#d62728"}
 
 
 # --------------------------------------------------------------------------- utils
@@ -75,24 +113,24 @@ def load_config(path=CONFIG_PATH) -> dict:
     try:
         with Path(path).open(encoding="utf-8") as f:
             data = yaml.safe_load(f)
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError) as exc:
+        logger.debug("Gagal membaca config %s: %s", path, exc)
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def _finite(value) -> float | None:
-    try:
-        val = float(value)
-    except (TypeError, ValueError):
-        return None
-    return val if math.isfinite(val) else None
+def config_path_for_folder(folder) -> Path:
+    """Path config sesuai versi folder (default penuh v2.3, legacy bila v1.5)."""
+    folder = Path(folder)
+    version = detect_model_version(folder)
+    if version == "v1.5" and LEGACY_CONFIG_PATH.is_file():
+        return LEGACY_CONFIG_PATH
+    return CONFIG_PATH
 
 
-def fmt_num(value, digits: int = 1) -> str:
-    val = _finite(value)
-    if val is None:
-        return "N/A"
-    return f"{val:,.{digits}f}"
+def load_config_for_folder(folder) -> dict:
+    """Muat config yang cocok dengan versi folder (fallback config v2.3)."""
+    return load_config(config_path_for_folder(folder)) or load_config(CONFIG_PATH)
 
 
 def _short_hash(text: str) -> str:
@@ -174,7 +212,8 @@ def load_gdf(path):
         return None
     try:
         return _read_gdf_cached(*sig)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca GeoDataFrame %s: %s", path, exc)
         return None
 
 
@@ -184,7 +223,8 @@ def load_csv(path):
         return None
     try:
         return _read_csv_cached(*sig)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca CSV %s: %s", path, exc)
         return None
 
 
@@ -194,7 +234,8 @@ def load_json_file(path):
         return None
     try:
         return _read_json_cached(*sig)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca JSON %s: %s", path, exc)
         return None
 
 
@@ -204,7 +245,27 @@ def load_graph(path):
         return None
     try:
         return _read_graph_cached(*sig)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca graph %s: %s", path, exc)
+        return None
+
+
+@st.cache_data(show_spinner=False)
+def _read_region_scale_cached(path_str: str, hh_sig, meta_sig):
+    from src.regions import read_region_scale
+
+    return read_region_scale(path_str)
+
+
+def load_region_scale(path):
+    """Baca skala wilayah dengan cache berbasis signature file (aman rerun)."""
+    p = Path(path)
+    hh_sig = _file_sig(p / "households_spatial.parquet")
+    meta_sig = _file_sig(p / "run_metadata.json")
+    try:
+        return _read_region_scale_cached(str(p), hh_sig, meta_sig)
+    except Exception as exc:
+        logger.debug("Skala wilayah %s tidak terbaca: %s", path, exc)
         return None
 
 
@@ -283,6 +344,18 @@ def discover_folders(extra_folders=None, repo_root=PROJECT_ROOT) -> list[dict]:
         ("Bandar Lampung (Fase 1–2)", repo_root / "data" / "processed"),
     ]
     candidates: list[tuple[str, Path]] = list(base_defs)
+    # Pilot/percobaan v2.3 (folder *_v2.3 terpisah dari pilot v1.5).
+    data_root = repo_root / "data"
+    if data_root.is_dir():
+        v23_labels = {
+            "processed_pilot_dense_v2.3": "Kedaton (Pilot Dense v2.3)",
+            "processed_pilot_residential_v2.3": "Jagabaya II (Pilot Residential v2.3)",
+        }
+        for path in sorted(data_root.glob("processed*_v2.3")):
+            if not path.is_dir():
+                continue
+            label = v23_labels.get(path.name, f"{path.name} (v2.3)")
+            candidates.append((label, path))
     # Folder wilayah permanen (data/regions) yang memiliki metadata.
     regions_root = DEFAULT_REGIONS_ROOT
     if regions_root.is_dir():
@@ -293,7 +366,8 @@ def discover_folders(extra_folders=None, repo_root=PROJECT_ROOT) -> list[dict]:
                 continue
             try:
                 meta = read_region_metadata(sub)
-            except Exception:
+            except Exception as exc:
+                logger.debug("Metadata wilayah %s tidak terbaca: %s", sub, exc)
                 continue
             if not meta.get("region_name"):
                 continue
@@ -313,7 +387,8 @@ def discover_folders(extra_folders=None, repo_root=PROJECT_ROOT) -> list[dict]:
     for label, path in candidates:
         try:
             key = str(path.resolve())
-        except OSError:
+        except OSError as exc:
+            logger.debug("Path folder %s tidak dapat diresolve: %s", path, exc)
             key = str(path)
         if key in seen or not path.is_dir():
             continue
@@ -364,7 +439,8 @@ def load_risk_map(in_dir):
         return None, label
     try:
         return _risk_map_cached(str(in_dir), source_name, sig), label
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membangun risk map dari %s: %s", in_dir, exc)
         return None, label
 
 
@@ -387,7 +463,8 @@ def load_recommended_map(in_dir, scenario: str):
         return _recommended_map_cached(
             str(in_dir), scenario, _sig_parts(tps_sig), _sig_parts(rec_sig)
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal memuat recommended TPS %s (%s): %s", in_dir, scenario, exc)
         return build_recommended_tps(None, None, scenario=scenario)
 
 
@@ -395,7 +472,8 @@ def load_bottleneck_map(in_dir, scenario: str):
     token = _short_hash(str(folder_signature_token(in_dir)))
     try:
         return _bottleneck_map_cached(str(in_dir), scenario, token)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal memuat bottleneck map %s (%s): %s", in_dir, scenario, exc)
         return build_bottleneck_map(None, scenario)
 
 
@@ -426,7 +504,7 @@ def load_isochrones(in_dir, scenario: str):
         return compute_tps_isochrones(None, None)
     tps_sig = _file_sig(in_dir / "tps.parquet")
     rec_sig = _file_sig(in_dir / "recommended_tps.parquet")
-    config_sig = _file_sig(CONFIG_PATH)
+    config_sig = _file_sig(config_path_for_folder(in_dir))
     try:
         return _isochrones_cached(
             str(in_dir),
@@ -436,7 +514,8 @@ def load_isochrones(in_dir, scenario: str):
             _sig_parts(rec_sig),
             _sig_parts(config_sig),
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal memuat isochrones %s (%s): %s", in_dir, scenario, exc)
         return compute_tps_isochrones(None, None)
 
 
@@ -560,10 +639,12 @@ def load_gdf_like_parquet(path):
         return None
     try:
         return _read_gdf_cached(*sig)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca parquet via cache %s: %s", path, exc)
         try:
             return pd.read_parquet(path)
-        except Exception:
+        except Exception as exc2:
+            logger.debug("Gagal membaca parquet fallback %s: %s", path, exc2)
             return None
 
 
@@ -600,13 +681,7 @@ def build_bar_figure(
     else:
         errs = [0.0] * len(df)
 
-    colors = {
-        "S0": "#7f7f7f",
-        "S1": "#2ca02c",
-        "S2": "#1f77b4",
-        "S3": "#9467bd",
-    }
-    bar_colors = [colors.get(sc, "#ff7f0e") for sc in df["scenario"]]
+    bar_colors = [SCENARIO_COLORS.get(sc, "#ff7f0e") for sc in df["scenario"]]
     fig.add_trace(
         go.Bar(
             x=df["scenario"].tolist(),
@@ -642,7 +717,6 @@ def build_daily_figure(daily_df, selected_scenario: str | None = None):
     else:
         fig.update_layout(title="Kolom metrik harian tidak ditemukan")
         return fig
-    colors = {"S0": "#7f7f7f", "S1": "#2ca02c", "S2": "#1f77b4", "S3": "#9467bd"}
     df = daily_df.copy()
     if "scenario" in df.columns:
         df["scenario"] = df["scenario"].astype(str).str.strip().str.upper()
@@ -655,7 +729,7 @@ def build_daily_figure(daily_df, selected_scenario: str | None = None):
         y = pd.to_numeric(grp[mean_col], errors="coerce").to_numpy(dtype=float)
         y_list = [float(v) if math.isfinite(v) else None for v in y]
         width = 3.2 if selected_scenario and name == str(selected_scenario).upper() else 1.8
-        color = colors.get(name, "#ff7f0e")
+        color = SCENARIO_COLORS.get(name, "#ff7f0e")
         fig.add_trace(
             go.Scatter(
                 x=x,
@@ -715,13 +789,7 @@ def build_region_comparison_frame(region_entries) -> pd.DataFrame:
     rows: list[dict] = []
     for entry in region_entries or []:
         meta = entry.get("meta") or {}
-        scale = None
-        try:
-            from src.regions import read_region_scale
-
-            scale = read_region_scale(entry.get("path"))
-        except Exception:
-            scale = None
+        scale = load_region_scale(entry.get("path"))
         households = None
         if isinstance(scale, dict):
             hh = scale.get("households")
@@ -763,103 +831,16 @@ def build_region_comparison_frame(region_entries) -> pd.DataFrame:
         "river_per_household_kg",
         "overflow_per_100_hh",
     ]
-    return pd.DataFrame(rows, columns=cols)
-
-
-def build_comparison_figures(summary_dense, summary_resi):
-    """Dua grafik perbandingan pilot: absolut (sungai & overflow) dan persen reduksi."""
-    fig_abs = go.Figure()
-    fig_pct = go.Figure()
-    pilots = [
-        ("Kedaton", summary_dense, "#1f77b4"),
-        ("Jagabaya II", summary_resi, "#ff7f0e"),
-    ]
-    for label, df, color in pilots:
-        if df is None or df.empty or "scenario" not in df.columns:
-            continue
-        cur = df.copy()
-        cur["scenario"] = cur["scenario"].astype(str).str.strip().str.upper()
-        cur = cur.set_index("scenario").reindex(list(VALID_SCENARIOS)).reset_index()
-        vals = pd.to_numeric(
-            cur.get("total_waste_to_river_kg_mean", pd.Series(np.nan, index=cur.index)),
-            errors="coerce",
-        ).to_numpy(dtype=float)
-        stds = pd.to_numeric(
-            cur.get("total_waste_to_river_kg_std", pd.Series(0.0, index=cur.index)),
-            errors="coerce",
-        ).fillna(0.0).to_numpy(dtype=float)
-        fig_abs.add_trace(
-            go.Bar(
-                x=cur["scenario"].tolist(),
-                y=[float(v) if math.isfinite(v) else None for v in vals],
-                name=f"{label} — sungai (kg)",
-                marker_color=color,
-                error_y=dict(
-                    type="data",
-                    array=[abs(float(v)) if math.isfinite(v) else 0.0 for v in stds],
-                    visible=True,
-                ),
-            )
-        )
-        ov = pd.to_numeric(
-            cur.get("total_overflow_events_mean", pd.Series(np.nan, index=cur.index)),
-            errors="coerce",
-        ).to_numpy(dtype=float)
-        ov_std = pd.to_numeric(
-            cur.get("total_overflow_events_std", pd.Series(0.0, index=cur.index)),
-            errors="coerce",
-        ).fillna(0.0).to_numpy(dtype=float)
-        fig_abs.add_trace(
-            go.Bar(
-                x=cur["scenario"].tolist(),
-                y=[float(v) if math.isfinite(v) else None for v in ov],
-                name=f"{label} — overflow",
-                marker_color=color,
-                marker_pattern_shape="/",
-                error_y=dict(
-                    type="data",
-                    array=[abs(float(v)) if math.isfinite(v) else 0.0 for v in ov_std],
-                    visible=True,
-                ),
-                visible="legendonly",
-            )
-        )
-        red = pd.to_numeric(
-            cur.get("river_reduction_pct_mean", pd.Series(np.nan, index=cur.index)),
-            errors="coerce",
-        ).to_numpy(dtype=float)
-        red_std = pd.to_numeric(
-            cur.get("river_reduction_pct_std", pd.Series(0.0, index=cur.index)),
-            errors="coerce",
-        ).fillna(0.0).to_numpy(dtype=float)
-        fig_pct.add_trace(
-            go.Bar(
-                x=cur["scenario"].tolist(),
-                y=[float(v) if math.isfinite(v) else None for v in red],
-                name=label,
-                marker_color=color,
-                error_y=dict(
-                    type="data",
-                    array=[abs(float(v)) if math.isfinite(v) else 0.0 for v in red_std],
-                    visible=True,
-                ),
-            )
-        )
-    fig_abs.update_layout(
-        title="Perbandingan Absolut: Sampah ke Sungai (kg) & Overflow",
-        barmode="group",
-        xaxis_title="Skenario",
-        yaxis_title="Nilai",
-        margin=dict(l=20, r=20, t=50, b=40),
-    )
-    fig_pct.update_layout(
-        title="Perbandingan Persentase: Reduksi Sampah ke Sungai (%)",
-        barmode="group",
-        xaxis_title="Skenario",
-        yaxis_title="Reduksi (%)",
-        margin=dict(l=20, r=20, t=50, b=40),
-    )
-    return fig_abs, fig_pct
+    out = pd.DataFrame(rows, columns=cols)
+    for col, decimals in {
+        "total_waste_to_river_kg_mean": 2,
+        "total_overflow_events_mean": 2,
+        "river_reduction_pct_mean": 2,
+        "river_per_household_kg": 4,
+        "overflow_per_100_hh": 2,
+    }.items():
+        out[col] = pd.to_numeric(out[col], errors="coerce").round(decimals)
+    return out
 
 
 def build_region_comparison_figures(region_entries) -> tuple:
@@ -961,53 +942,9 @@ def build_region_comparison_figures(region_entries) -> tuple:
 
 
 # ------------------------------------------------------------------------ live sim
-def normalize_tpb_weights(w1, w2, w3, config=None) -> dict:
-    """Normalisasi bobot TPB ke jumlah 1.0; fallback config bila total <= 0."""
-    cfg = config if isinstance(config, dict) else load_config()
-    defaults = cfg.get("tpb_weights", {}) if isinstance(cfg.get("tpb_weights"), dict) else {}
-
-    def _default(key, fallback):
-        val = _finite(defaults.get(key))
-        return max(0.0, val) if val is not None else fallback
-
-    values = []
-    for raw in (w1, w2, w3):
-        val = _finite(raw)
-        values.append(max(0.0, val) if val is not None else 0.0)
-    total = sum(values)
-    if total <= 0.0:
-        values = [
-            _default("w1_attitude", 0.3),
-            _default("w2_norm", 0.3),
-            _default("w3_pbc", 0.4),
-        ]
-        total = sum(values)
-        if total <= 0.0:
-            values, total = [0.3, 0.3, 0.4], 1.0
-    return {
-        "w1_attitude": float(values[0] / total),
-        "w2_norm": float(values[1] / total),
-        "w3_pbc": float(values[2] / total),
-    }
-
-
 def _detect_zone_type(in_dir) -> str:
-    in_dir = Path(in_dir)
-    aoi_path = in_dir / "aoi_utm.geojson"
-    if aoi_path.is_file():
-        try:
-            aoi = gpd.read_file(aoi_path)
-            if "zone_type" in aoi.columns:
-                values = [
-                    str(v).strip()
-                    for v in aoi["zone_type"].dropna().tolist()
-                    if str(v).strip()
-                ]
-                if values and values[0] in ZONE_TYPES:
-                    return values[0]
-        except Exception:
-            pass
-    return "dense"
+    """Wrapper kompatibilitas: delegasi ke ``src.regions.read_zone_type``."""
+    return read_zone_type(in_dir)
 
 
 def prepare_live_scenario(
@@ -1025,6 +962,7 @@ def prepare_live_scenario(
     capacity_scale=1.0,
     pickup_interval_days=2,
     river_for_distance: gpd.GeoDataFrame | None = None,
+    drains: gpd.GeoDataFrame | None = None,
 ):
     """Terapkan override live (bobot TPB, beta, kapasitas, jadwal) pada skenario dasar."""
     name = str(scenario_name).strip().upper()
@@ -1083,7 +1021,13 @@ def prepare_live_scenario(
         build_params,
         zone_type=zone_type,
     )
-    spec = scenarios[name]
+    spec = scenarios.get(name)
+    if spec is None:
+        version = resolve_model_version(build_params)
+        raise ValueError(
+            f"scenario {name!r} tidak tersedia untuk model_version {version!r}; "
+            f"pilihan: {', '.join(sorted(scenarios))}"
+        )
 
     tps_live = spec.tps.copy()
     if tps_live is not None and "capacity_kg" in tps_live.columns:
@@ -1123,6 +1067,19 @@ def prepare_live_scenario(
             beta=beta_val,
             isolated_factor=float(isolated_factor),
         )
+        params_version = str(params_live.get("model_version", "")).strip()
+        if params_version == "v2.3" and bool(params_live.get("drain_access_enabled", True)):
+            drainage_cfg = params_live.get("drainage", {})
+            if not isinstance(drainage_cfg, dict):
+                drainage_cfg = {}
+            households_live = compute_drain_distances(
+                households_live,
+                drains,
+                G.copy(),
+                drainage_params=drainage_cfg,
+                beta=beta_val,
+                isolated_factor=float(isolated_factor),
+            )
 
     return {
         "name": name,
@@ -1143,6 +1100,21 @@ def prepare_live_scenario(
     }
 
 
+def live_result_matches(live_result, in_dir, scenario) -> bool:
+    """True hanya bila hasil live berasal dari folder & skenario aktif."""
+    if not isinstance(live_result, dict) or not live_result.get("folder"):
+        return False
+    try:
+        same_folder = Path(live_result["folder"]).resolve() == Path(in_dir).resolve()
+    except OSError:
+        same_folder = str(live_result.get("folder")) == str(in_dir)
+    same_scenario = (
+        str(live_result.get("scenario", "")).strip().upper()
+        == str(scenario).strip().upper()
+    )
+    return bool(same_folder and same_scenario)
+
+
 def run_live_simulation(
     in_dir,
     scenario_name: str,
@@ -1155,10 +1127,39 @@ def run_live_simulation(
     days: int = 30,
     seed: int = 42,
     config_path=CONFIG_PATH,
+    rain_mode: str | None = None,
+    proxy_drain_road_m: float | None = None,
+    river_visual_flush_rate: float | None = None,
+    drain_cleanup_rate: float | None = None,
+    randomize_initial_storage: bool | None = None,
 ) -> dict:
     """Jalankan 1 simulasi live di memori; tidak menulis file ke disk."""
     in_dir = Path(in_dir)
     cfg = load_config(config_path)
+    folder_version = detect_model_version(in_dir, cfg)
+    if folder_version == "v2.3":
+        cfg["model_version"] = "v2.3"
+    if rain_mode is not None:
+        rain_cfg = cfg.setdefault("rain", {})
+        if isinstance(rain_cfg, dict):
+            rain_cfg["mode"] = str(rain_mode)
+        cfg["rain_mode"] = str(rain_mode)
+    if proxy_drain_road_m is not None:
+        drain_cfg = cfg.setdefault("drainage", {})
+        if isinstance(drain_cfg, dict):
+            drain_cfg["proxy_drain_road_m"] = float(proxy_drain_road_m)
+    if river_visual_flush_rate is not None:
+        visual_cfg = cfg.setdefault("river_visual", {})
+        if isinstance(visual_cfg, dict):
+            visual_cfg["flush_rate"] = float(river_visual_flush_rate)
+    if drain_cleanup_rate is not None:
+        cleanup_cfg = cfg.setdefault("drainage_cleanup", {})
+        if isinstance(cleanup_cfg, dict):
+            cleanup_cfg["rate"] = float(drain_cleanup_rate)
+    if randomize_initial_storage is not None:
+        sim_cfg = cfg.setdefault("simulation", {})
+        if isinstance(sim_cfg, dict):
+            sim_cfg["randomize_initial_storage"] = bool(randomize_initial_storage)
     households = gpd.read_parquet(in_dir / "households_spatial.parquet")
     tps = gpd.read_parquet(in_dir / "tps.parquet")
     river_bottleneck = gpd.read_parquet(in_dir / "river_bottleneck.parquet")
@@ -1166,6 +1167,8 @@ def run_live_simulation(
     river_for_distance = (
         gpd.read_parquet(river_path) if river_path.is_file() else river_bottleneck
     )
+    drains_path = in_dir / "drains.parquet"
+    drains = gpd.read_parquet(drains_path) if drains_path.is_file() else None
     G = load_graph(in_dir / "road_network.graphml")
     zone_type = _detect_zone_type(in_dir)
     prepared = prepare_live_scenario(
@@ -1183,6 +1186,7 @@ def run_live_simulation(
         capacity_scale=capacity_scale,
         pickup_interval_days=pickup_interval_days,
         river_for_distance=river_for_distance,
+        drains=drains,
     )
     t0 = time.perf_counter()
     model = WasteSimulationModel(
@@ -1258,29 +1262,52 @@ def load_simulation_telemetry(in_dir):
                 if hh is not None:
                     crs = getattr(hh, "crs", None)
             events = ensure_events_coords(events, crs=crs)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Koordinat event telemetri %s gagal diproses: %s", in_dir, exc)
             events = None
     tps_path = in_dir / "sim_tps_daily.parquet"
     if tps_path.is_file():
         try:
             tps_daily = pd.read_parquet(tps_path)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Gagal membaca %s: %s", tps_path, exc)
             tps_daily = None
     river_path = in_dir / "sim_river_daily.parquet"
     if river_path.is_file():
         try:
             river_daily = pd.read_parquet(river_path)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Gagal membaca %s: %s", river_path, exc)
             river_daily = None
     return events, tps_daily, river_daily
 
 
-def run_representative_telemetry(in_dir, days: int = 1, seed: int = 42) -> tuple:
+def available_event_days(events_frame) -> list[int]:
+    """Daftar hari unik terurut dari frame event telemetry."""
+    if (
+        events_frame is None
+        or not isinstance(events_frame, pd.DataFrame)
+        or events_frame.empty
+        or "day" not in events_frame.columns
+    ):
+        return []
+    return sorted(
+        {
+            int(d)
+            for d in pd.to_numeric(
+                events_frame["day"], errors="coerce"
+            ).dropna().tolist()
+        }
+    )
+
+
+def run_representative_telemetry(
+    in_dir,
+    days: int = 1,
+    seed: int = 42,
+    scenario: str | None = None,
+) -> tuple:
     """Jalankan 1 run representatif (seed 42) untuk folder tanpa frame telemetry."""
-    import yaml
-
-    from src.simulation.model import WasteSimulationModel
-
     in_dir = Path(in_dir)
     hh_path = in_dir / "households_spatial.parquet"
     tps_path = in_dir / "tps.parquet"
@@ -1292,319 +1319,64 @@ def run_representative_telemetry(in_dir, days: int = 1, seed: int = 42) -> tuple
     river = load_gdf(river_path)
     if households is None or tps is None or river is None:
         return None, None, None
-    params = load_config(CONFIG_PATH)
+    params = load_config_for_folder(in_dir)
+    zone_type = read_zone_type(in_dir)
+    if scenario is not None:
+        name = str(scenario).strip().upper()
+        if name not in VALID_SCENARIOS:
+            raise ValueError(f"scenario tidak dikenal: {scenario!r}")
+        graph_path = in_dir / "road_network.graphml"
+        graph = load_graph(graph_path) if graph_path.is_file() else None
+        scenarios = build_scenarios(
+            households.copy(),
+            tps.copy(),
+            river.copy(),
+            graph,
+            copy.deepcopy(params),
+            zone_type=zone_type,
+        )
+        spec = scenarios.get(name)
+        if spec is None:
+            version = resolve_model_version(params)
+            raise ValueError(
+                f"scenario {name!r} tidak tersedia untuk model_version {version!r}; "
+                f"pilihan: {', '.join(sorted(scenarios))}"
+            )
+        households = spec.households_spatial
+        tps = spec.tps
+        river = spec.river_bottleneck
+        params = spec.params
     model = WasteSimulationModel(
         households_spatial=households,
         tps=tps,
         river_bottleneck=river,
         params=params,
-        zone_type="dense",
+        zone_type=zone_type,
         seed=int(seed),
     )
     model.run(int(days))
     return model.get_events_frame(), model.get_tps_daily_frame(), model.get_river_daily_frame()
 
 
-def get_day_activity_figure(events_df, day: int):
-    """Bar aktivitas (tps/river/overflow) untuk satu hari dari frame event."""
-    import plotly.graph_objects as go
-
-    fig = go.Figure()
-    sub = events_df[events_df["day"] == int(day)]
-    if sub is None or sub.empty:
-        fig.update_layout(title=f"Hari {day}: tidak ada event")
-        return fig
-    actions = ["tps", "river", "overflow"]
-    counts = {a: 0 for a in actions}
-    for a in sub["action"].dropna().astype(str):
-        if a in counts:
-            counts[a] += 1
-    fig.add_trace(
-        go.Bar(x=actions, y=[counts[a] for a in actions], name="Event per action")
+def representative_telemetry_signature(in_dir, scenario, days: int = 1, seed: int = 42):
+    """Signature cache untuk telemetri representatif (folder, config, skenario)."""
+    return (
+        folder_signature_token(in_dir),
+        _file_sig(config_path_for_folder(in_dir)),
+        str(scenario or "").upper(),
+        int(days),
+        int(seed),
     )
-    fig.update_layout(
-        title=f"Day {day}: {len(sub)} event",
-        xaxis_title="Aksi",
-        yaxis_title="Jumlah event",
-        margin=dict(l=20, r=20, t=50, b=40),
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _run_representative_telemetry_cached(signature, in_dir_str, scenario, days=1, seed=42):
+    return run_representative_telemetry(
+        in_dir_str, days=int(days), seed=int(seed), scenario=scenario
     )
-    return fig
 
 
-# ------------------------------------------------------------------------ map/folium
-def sample_risk_points(
-    gdf: gpd.GeoDataFrame | None,
-    max_points: int = MAX_RISK_POINTS,
-    top_n: int = TOP_RISK_POINTS,
-    seed: int = 42,
-) -> tuple[gpd.GeoDataFrame, int]:
-    """Sampling deterministik: top-risk + sampel acak ber-seed bila > max_points."""
-    if gdf is None:
-        return gpd.GeoDataFrame(geometry=gpd.GeoSeries([], crs=4326), crs=4326), 0
-    total = len(gdf)
-    if total <= max_points:
-        return gdf.copy(), total
-    top_n = max(0, min(int(top_n), int(max_points)))
-    work = gdf.copy()
-    if "risk_score" in work.columns:
-        score = pd.to_numeric(work["risk_score"], errors="coerce").fillna(-np.inf)
-    else:
-        score = pd.Series(0.0, index=work.index)
-    ordered = work.assign(_sort_score=score).sort_values(
-        "_sort_score", ascending=False, kind="mergesort"
-    )
-    top_idx = ordered.index[:top_n]
-    remaining_idx = ordered.index[top_n:]
-    need = int(max_points) - len(top_idx)
-    if need > 0 and len(remaining_idx) > 0:
-        rng = np.random.RandomState(int(seed))
-        take = min(need, len(remaining_idx))
-        chosen_pos = rng.choice(len(remaining_idx), size=take, replace=False)
-        chosen_pos = np.sort(chosen_pos)
-        sampled_idx = list(top_idx) + list(remaining_idx[chosen_pos])
-    else:
-        sampled_idx = list(top_idx)
-    sampled = work.loc[sampled_idx].drop(columns=["_sort_score"], errors="ignore")
-    order_scores = sampled["risk_score"] if "risk_score" in sampled.columns else None
-    if order_scores is not None:
-        sampled = sampled.assign(
-            _s=pd.to_numeric(order_scores, errors="coerce").fillna(-np.inf)
-        ).sort_values("_s", ascending=False, kind="mergesort").drop(columns=["_s"])
-    return sampled.reset_index(drop=True), total
-
-
-def _row_latlon(geom):
-    if geom is None or getattr(geom, "is_empty", True):
-        return None, None
-    try:
-        if geom.geom_type == "Point":
-            x, y = float(geom.x), float(geom.y)
-        else:
-            c = geom.centroid
-            x, y = float(c.x), float(c.y)
-    except Exception:
-        return None, None
-    if not (math.isfinite(x) and math.isfinite(y)):
-        return None, None
-    return y, x
-
-
-def _map_center(risk_map, recommended_map) -> tuple[float, float]:
-    lats, lons = [], []
-    for gdf in (risk_map, recommended_map):
-        if gdf is None or len(gdf) == 0:
-            continue
-        try:
-            minx, miny, maxx, maxy = gdf.total_bounds
-            vals = [minx, miny, maxx, maxy]
-            if all(math.isfinite(v) for v in vals):
-                lons.extend([minx, maxx])
-                lats.extend([miny, maxy])
-                break
-        except Exception:
-            continue
-    if lats and lons:
-        return float(np.mean(lats)), float(np.mean(lons))
-    return -5.38, 105.26
-
-
-def build_folium_map(
-    risk_map,
-    recommended_map,
-    bottleneck_map,
-    isochrones,
-    scenario: str,
-    show_risk: bool = True,
-    show_tps_existing: bool = True,
-    show_tps_recommended: bool = True,
-    show_bottleneck: bool = True,
-    show_isochrones: bool = True,
-    max_risk_points: int = MAX_RISK_POINTS,
-    top_n: int = TOP_RISK_POINTS,
-    seed: int = 42,
-):
-    """Bangun peta Folium dengan layer kontrol, legenda warna, dan sampling."""
-    scenario = str(scenario).upper()
-    center = _map_center(risk_map, recommended_map)
-    fmap = folium.Map(location=list(center), zoom_start=14, tiles="OpenStreetMap")
-    meta = {
-        "risk_total": int(len(risk_map)) if risk_map is not None else 0,
-        "risk_shown": 0,
-        "tps_existing": 0,
-        "tps_recommended": 0,
-        "bottleneck": int(len(bottleneck_map)) if bottleneck_map is not None else 0,
-        "isochrones": int(len(isochrones)) if isochrones is not None else 0,
-    }
-
-    # --- Risk map (baseline) ---
-    risk_group = folium.FeatureGroup(name="Risk Map (baseline)", show=show_risk)
-    if risk_map is not None and len(risk_map):
-        sampled, total = sample_risk_points(
-            risk_map, max_points=max_risk_points, top_n=top_n, seed=seed
-        )
-        for _, row in sampled.iterrows():
-            geom = row.geometry
-            lat, lon = _row_latlon(geom)
-            if lat is None:
-                continue
-            level = str(row.get("risk_level", "Low"))
-            color = RISK_COLORS.get(level, "#808080")
-            score = row.get("risk_score")
-            source = row.get("risk_source", "")
-            popup = (
-                f"Risk: {fmt_num(score, 3)} ({level})<br>"
-                f"Sumber: {source}"
-            )
-            folium.CircleMarker(
-                location=[lat, lon],
-                radius=3,
-                color=color,
-                fill=True,
-                fill_color=color,
-                fill_opacity=0.65,
-                weight=0.4,
-                popup=folium.Popup(popup, max_width=250),
-            ).add_to(risk_group)
-        meta["risk_shown"] = int(len(sampled))
-        meta["risk_total"] = int(total)
-    risk_group.add_to(fmap)
-
-    # --- TPS existing & recommended ---
-    existing_group = folium.FeatureGroup(name="TPS Eksisting", show=show_tps_existing)
-    rec_group = folium.FeatureGroup(name="TPS Rekomendasi", show=show_tps_recommended)
-    if recommended_map is not None and len(recommended_map):
-        for _, row in recommended_map.iterrows():
-            geom = row.geometry
-            lat, lon = _row_latlon(geom)
-            if lat is None:
-                continue
-            is_rec = bool(row.get("is_recommended", False))
-            active = bool(row.get("active_in_scenario", True))
-            tps_id = str(row.get("tps_id", ""))
-            cap = fmt_num(row.get("capacity_kg"), 1)
-            pickup = row.get("pickup_interval")
-            if is_rec:
-                inactive_note = (
-                    ""
-                    if active
-                    else f"<br><i>Referensi (tidak aktif di {scenario})</i>"
-                )
-                popup = (
-                    f"<b>{tps_id}</b> (rekomendasi)<br>"
-                    f"Kapasitas: {cap} kg<br>Jadwal angkut: {pickup} hari"
-                    f"{inactive_note}"
-                )
-                folium.Marker(
-                    location=[lat, lon],
-                    tooltip=f"{tps_id} — rekomendasi"
-                    + ("" if active else f" (tidak aktif di {scenario})"),
-                    popup=folium.Popup(popup, max_width=280),
-                    icon=folium.Icon(
-                        color="green" if active else "gray",
-                        icon="star",
-                        prefix="fa",
-                    ),
-                ).add_to(rec_group)
-                meta["tps_recommended"] += 1
-            else:
-                popup = (
-                    f"<b>{tps_id}</b> (eksisting)<br>"
-                    f"Kapasitas: {cap} kg<br>Jadwal angkut: {pickup} hari"
-                )
-                folium.Marker(
-                    location=[lat, lon],
-                    tooltip=f"{tps_id} — eksisting",
-                    popup=folium.Popup(popup, max_width=280),
-                    icon=folium.Icon(color="blue", icon="info-sign"),
-                ).add_to(existing_group)
-                meta["tps_existing"] += 1
-    existing_group.add_to(fmap)
-    rec_group.add_to(fmap)
-
-    # --- Bottleneck ---
-    bottleneck_group = folium.FeatureGroup(
-        name="River Bottleneck", show=show_bottleneck
-    )
-    if bottleneck_map is not None and len(bottleneck_map):
-        for _, row in bottleneck_map.iterrows():
-            geom = row.geometry
-            if geom is None or getattr(geom, "is_empty", True):
-                continue
-            level = str(row.get("risk_level", "Low"))
-            color = RISK_COLORS.get(level, "#d62728")
-            score = fmt_num(row.get("risk_score"), 3)
-            seg_id = row.get("segment_id", "")
-            source = row.get("risk_source", "")
-            popup_html = (
-                f"<b>{seg_id}</b><br>Skor risiko: {score} ({level})<br>"
-                f"Sumber: {source}"
-            )
-            geoms = (
-                list(geom.geoms)
-                if hasattr(geom, "geoms") and geom.geom_type.startswith("Multi")
-                else [geom]
-            )
-            for part in geoms:
-                parts = (
-                    [part]
-                    if part.geom_type == "LineString"
-                    else list(part.geoms)
-                    if hasattr(part, "geoms")
-                    else []
-                )
-                for line in parts:
-                    if line.geom_type != "LineString":
-                        continue
-                    coords = [(float(y), float(x)) for x, y in line.coords]
-                    if len(coords) < 2:
-                        continue
-                    folium.PolyLine(
-                        locations=coords,
-                        color=color,
-                        weight=4,
-                        opacity=0.8,
-                        tooltip=f"{seg_id} — {level} ({score})",
-                        popup=folium.Popup(popup_html, max_width=250),
-                    ).add_to(bottleneck_group)
-    bottleneck_group.add_to(fmap)
-
-    # --- Isochrones ---
-    iso_group = folium.FeatureGroup(name="Isochrone 50/100/200 m", show=show_isochrones)
-    if isochrones is not None and len(isochrones):
-        for _, row in isochrones.iterrows():
-            geom = row.geometry
-            if geom is None or getattr(geom, "is_empty", True):
-                continue
-            try:
-                dist_val = float(row.get("distance_m", 0))
-            except (TypeError, ValueError):
-                dist_val = 0.0
-            color = ISOCHRONE_COLORS.get(int(round(dist_val)), "#2ca02c")
-            feature = {
-                "type": "Feature",
-                "properties": {
-                    "distance_m": dist_val,
-                    "tps_count": int(row.get("tps_count", 0)),
-                },
-                "geometry": mapping(geom),
-            }
-            folium.GeoJson(
-                data=feature,
-                style_function=lambda _f, c=color: {
-                    "color": c,
-                    "weight": 1.5,
-                    "fillColor": c,
-                    "fillOpacity": 0.12,
-                },
-                tooltip=folium.GeoJsonTooltip(
-                    fields=["distance_m", "tps_count"],
-                    aliases=["Jarak (m):", "Jumlah TPS:"],
-                ),
-            ).add_to(iso_group)
-    iso_group.add_to(fmap)
-
-    folium.LayerControl(collapsed=False).add_to(fmap)
-    return fmap, meta
+# (map/folium dipindah ke app/ui/map_gis.py dan di-reexport di atas)
 
 
 # --------------------------------------------------------------------- upload flow
@@ -1786,7 +1558,8 @@ def _guard_isolated_repo_path(path: Path) -> None:
     """Tolak penulisan ke folder output/raw repo (kecuali folder sementara luar)."""
     try:
         resolved = Path(path).resolve()
-    except OSError:
+    except OSError as exc:
+        logger.debug("Path %s tidak dapat diresolve: %s", path, exc)
         return
     data_root = (PROJECT_ROOT / "data").resolve()
     protected = [
@@ -1824,6 +1597,7 @@ def orchestrate_upload_pipeline(
             "raw_dir": None,
             "results": {},
             "logs": [],
+            "workspaces": [],
         }
         for ws in workspace:
             res = orchestrate_upload_pipeline(
@@ -1833,6 +1607,22 @@ def orchestrate_upload_pipeline(
                 seed=seed,
                 config_path=config_path,
                 progress_callback=progress_callback,
+                pipeline_runner=pipeline_runner,
+                spatial_runner=spatial_runner,
+                simulation_runner=simulation_runner,
+                experiments_runner=experiments_runner,
+            )
+            merged["workspaces"].append(
+                {
+                    "workspace": ws,
+                    "region_name": ws.get("region_name"),
+                    "zone_type": ws.get("zone_type"),
+                    "out_dir": res["out_dir"],
+                    "raw_dir": res["raw_dir"],
+                    "work_dir": ws.get("work_dir"),
+                    "results": res.get("results", {}),
+                    "logs": res.get("logs", []),
+                }
             )
             for key in res.get("results", {}):
                 merged["results"].setdefault(key, []).append(res["results"][key])
@@ -1861,8 +1651,8 @@ def orchestrate_upload_pipeline(
     try:
         if work_dir.resolve() not in out_dir.resolve().parents and work_dir.resolve() != out_dir.resolve():
             raise ValueError("out_dir harus berada di dalam folder kerja sementara upload")
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.debug("Validasi path kerja upload terlewati: %s", exc)
 
     runner_pipeline = pipeline_runner or run_pipeline
     runner_spatial = spatial_runner or run_spatial
@@ -1876,8 +1666,8 @@ def orchestrate_upload_pipeline(
         if progress_callback is not None:
             try:
                 progress_callback(line)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Progress callback gagal: %s", exc)
 
     results: dict = {}
     try:
@@ -1936,85 +1726,25 @@ def orchestrate_upload_pipeline(
 def _register_temp_cleanup(path_str: str) -> None:
     try:
         atexit.register(shutil.rmtree, path_str, ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Gagal mendaftarkan cleanup %s: %s", path_str, exc)
 
 
 # ------------------------------------------------------------------------- UI/App
-def _render_kpis(kpis: dict, scenario: str) -> None:
-    st.markdown(f"**KPI Skenario {scenario}**")
-    cols = st.columns(4)
-    source = kpis.get("source")
-    with cols[0]:
-        caption = "Mean MC"
-        if kpis.get("total_waste_std") is not None and source == "monte_carlo":
-            caption = f"± {fmt_num(kpis['total_waste_std'], 1)}"
-        st.metric("Total Sampah (kg)", fmt_num(kpis.get("total_waste_kg"), 1), help=caption)
-    with cols[1]:
-        cap = "kg"
-        if kpis.get("waste_to_river_std") is not None:
-            cap = f"± {fmt_num(kpis['waste_to_river_std'], 1)} kg (std)"
-        st.metric("Sampah ke Sungai (kg)", fmt_num(kpis.get("waste_to_river_kg"), 1), help=cap)
-    with cols[2]:
-        red = kpis.get("river_reduction_pct")
-        red_text = f"{fmt_num(red, 2)}%" if red is not None else "N/A"
-        st.metric("% Reduksi vs S0", red_text)
-    with cols[3]:
-        st.metric("Overflow Events", fmt_num(kpis.get("overflow_events"), 1))
-    if source == "monte_carlo":
-        st.caption(
-            f"Sumber KPI: Monte Carlo ({int(kpis['n_runs']) if kpis.get('n_runs') else '?'} run). "
-            "Error bar memakai std/ci95 sebagai setengah lebar; % reduksi sudah dalam persen."
-        )
-    elif source == "simulation":
-        st.caption(
-            "Sumber KPI: simulasi baseline single-run Fase 3 (MC belum tersedia); "
-            "% Reduksi = N/A."
-        )
-    else:
-        st.caption("Sumber KPI: belum ada output simulasi/MC untuk folder ini.")
-
-
-def _render_live_result(result: dict) -> None:
-    st.markdown("**Hasil Simulasi Live (di memori, tidak ditulis ke disk)**")
-    summary = result.get("summary", {})
-    eff = result.get("effective", {})
-    cols = st.columns(4)
-    cols[0].metric("Total Sampah (kg)", fmt_num(summary.get("total_waste_generated_kg"), 1))
-    cols[1].metric("Sampah ke Sungai (kg)", fmt_num(summary.get("total_waste_to_river_kg"), 1))
-    cols[2].metric("Overflow Events", fmt_num(summary.get("total_overflow_events"), 1))
-    daily_share = _finite(summary.get("river_disposal_share"))
-    cols[3].metric(
-        "Porsi ke Sungai",
-        f"{fmt_num(daily_share * 100.0, 2)}%" if daily_share is not None else "N/A",
-    )
-    weights = eff.get("tpb_weights", {})
-    st.caption(
-        f"Folder: {result.get('folder')} · Skenario: {result.get('scenario')} · "
-        f"bobot efektif: w1={fmt_num(weights.get('w1_attitude'), 3)}, "
-        f"w2={fmt_num(weights.get('w2_norm'), 3)}, w3={fmt_num(weights.get('w3_pbc'), 3)} · "
-        f"β={fmt_num(eff.get('uphill_penalty_beta'), 2)} · "
-        f"skala kapasitas={fmt_num(eff.get('capacity_scale'), 2)} · "
-        f"pickup={eff.get('pickup_interval_days')} hari · "
-        f"d_eff_tps mean={fmt_num(eff.get('d_eff_tps_mean_m'), 2)} m"
-    )
-
-
 def _prepare_export_paths(in_dir: Path, scenario: str) -> dict:
     """Ekspor 4 layer ke folder temp sesi (tidak menimpa folder pilot)."""
-    export_root = Path(
-        st.session_state.setdefault(
-            "export_root", tempfile.mkdtemp(prefix="abm_exports_")
-        )
-    )
-    _register_temp_cleanup(str(export_root))
+    if "export_root" not in st.session_state:
+        root_path = Path(tempfile.mkdtemp(prefix="abm_exports_"))
+        st.session_state["export_root"] = str(root_path)
+        _register_temp_cleanup(str(root_path))
+    export_root = Path(st.session_state["export_root"])
     folder_key = _short_hash(str(in_dir.resolve()))
     out_dir = export_root / folder_key / scenario
     return export_all_gis(
         in_dir=str(in_dir),
         out_dir=str(out_dir),
         scenario=scenario,
-        config_path=str(CONFIG_PATH),
+        config_path=str(config_path_for_folder(in_dir)),
     )
 
 
@@ -2026,112 +1756,63 @@ def main() -> None:
     )
     st.title("Simulasi Perilaku Pembuangan Sampah Sungai & Optimasi TPS")
     st.caption(
-        "Dashboard Fase 5 — ekspor GIS, analisis skenario Monte Carlo, perbandingan pilot, "
-        "simulasi live, dan upload AOI/DEM terisolasi."
+        "Dashboard v2.3 — ekspor GIS, analisis skenario S0–S7, perbandingan pilot, "
+        "simulasi live, animasi aktivitas, dan upload AOI/DEM terisolasi."
     )
     flash_success = st.session_state.pop("flash_success", None)
     if flash_success:
         st.success(flash_success)
     config = load_config(CONFIG_PATH)
     sim_cfg = config.get("simulation", {}) if isinstance(config.get("simulation"), dict) else {}
-    topo_cfg = config.get("topography", {}) if isinstance(config.get("topography"), dict) else {}
-    tpb_cfg = config.get("tpb_weights", {}) if isinstance(config.get("tpb_weights"), dict) else {}
-    default_days = int(_finite(sim_cfg.get("simulation_days")) or 30)
-    default_runs = int(_finite(sim_cfg.get("monte_carlo_runs")) or 30)
-    default_beta = float(_finite(topo_cfg.get("uphill_penalty_beta")) or 5.0)
-    default_pickup = int(_finite(sim_cfg.get("default_pickup_interval_days")) or 2)
-    default_w1 = float(_finite(tpb_cfg.get("w1_attitude")) or 0.3)
-    default_w2 = float(_finite(tpb_cfg.get("w2_norm")) or 0.3)
-    default_w3 = float(_finite(tpb_cfg.get("w3_pbc")) or 0.4)
+    default_days = int(finite_or(sim_cfg.get("simulation_days"), 30))
+    default_runs = int(finite_or(sim_cfg.get("monte_carlo_runs"), 30))
 
-    # ---------------------------------------------------------------- sidebar
     uploaded_folders = st.session_state.setdefault("uploaded_folders", [])
     folders = discover_folders(uploaded_folders)
     if not folders:
         st.error("Tidak ada folder data yang ditemukan di data/processed*.")
         return
     folder_by_path = {str(Path(f["path"])): f for f in folders}
-    paths = list(folder_by_path.keys())
-    labels = {p: folder_by_path[p]["label"] for p in paths}
-
     pending = st.session_state.pop("pending_folder", None)
     if pending:
         try:
             pending_str = str(Path(pending))
-        except Exception:
+        except Exception as exc:
+            logger.debug("pending_folder %r tidak dapat dikonversi ke Path: %s", pending, exc)
             pending_str = str(pending)
         if pending_str in folder_by_path:
             st.session_state["folder_select"] = pending_str
-    if st.session_state.get("folder_select") not in folder_by_path:
-        st.session_state["folder_select"] = paths[0]
 
-    st.sidebar.header("Wilayah & Skenario")
-    selected_path = st.sidebar.selectbox(
-        "Folder wilayah",
-        paths,
-        format_func=lambda p: labels.get(p, p),
-        key="folder_select",
+    state = render_sidebar(
+        folders,
+        config,
+        default_days=default_days,
+        default_runs=default_runs,
+        config_for_folder=load_config_for_folder,
     )
-    in_dir = Path(selected_path)
-    st.session_state["_selected_in_dir"] = str(in_dir)
-    scenario = st.sidebar.selectbox(
-        "Skenario peta & ekspor",
-        list(VALID_SCENARIOS),
-        format_func=lambda s: SCENARIO_LABELS.get(s, s),
-        key="scenario_select",
-    )
+    in_dir = state["in_dir"]
+    config = load_config_for_folder(in_dir)
+    selected_path = state["selected_path"]
+    scenario = state["scenario"]
+    scenario_list = state["scenarios"]
+    show_risk = state["show_risk"]
+    show_tps_existing = state["show_tps_existing"]
+    show_tps_recommended = state["show_tps_recommended"]
+    show_bottleneck = state["show_bottleneck"]
+    show_isochrones = state["show_isochrones"]
     status = folder_status(in_dir)
 
-    st.sidebar.subheader("Layer Peta")
-    show_risk = st.sidebar.checkbox("Risk Map (baseline)", value=True, key="layer_risk")
-    show_tps_existing = st.sidebar.checkbox("TPS Eksisting", value=True, key="layer_tps_existing")
-    show_tps_recommended = st.sidebar.checkbox(
-        "TPS Rekomendasi", value=True, key="layer_tps_recommended"
-    )
-    show_bottleneck = st.sidebar.checkbox(
-        "River Bottleneck", value=True, key="layer_bottleneck"
-    )
-    show_isochrones = st.sidebar.checkbox(
-        "Isochrone 50/100/200 m", value=True, key="layer_isochrones"
-    )
-
-    st.sidebar.subheader("Simulasi Live")
-    w1_raw = st.sidebar.slider("w1_attitude", 0.0, 1.0, default_w1, 0.05, key="live_w1")
-    w2_raw = st.sidebar.slider("w2_norm", 0.0, 1.0, default_w2, 0.05, key="live_w2")
-    w3_raw = st.sidebar.slider("w3_pbc", 0.0, 1.0, default_w3, 0.05, key="live_w3")
-    eff_weights = normalize_tpb_weights(w1_raw, w2_raw, w3_raw, config)
-    if (w1_raw + w2_raw + w3_raw) <= 0:
-        st.sidebar.warning("Total bobot TPB <= 0 → memakai fallback bobot config.")
-    st.sidebar.caption(
-        f"Bobot efektif (dinormalisasi): w1={eff_weights['w1_attitude']:.3f}, "
-        f"w2={eff_weights['w2_norm']:.3f}, w3={eff_weights['w3_pbc']:.3f} "
-        f"(total={sum(eff_weights.values()):.2f})"
-    )
-    beta_live = st.sidebar.slider(
-        "uphill_penalty_beta (β)",
-        0.0,
-        20.0,
-        float(min(20.0, max(0.0, default_beta))),
-        0.5,
-        key="live_beta",
-    )
-    capacity_scale = st.sidebar.slider(
-        "tps_capacity_scale", 0.25, 3.0, 1.0, 0.05, key="live_capacity_scale"
-    )
-    pickup_live = st.sidebar.slider(
-        "pickup_interval_days", 1, 7, int(min(7, max(1, default_pickup))), 1, key="live_pickup"
-    )
-    days_live = st.sidebar.number_input(
-        "Jumlah hari (live)", 1, 120, int(default_days), 1, key="live_days"
-    )
-    run_live_clicked = st.sidebar.button(
-        "Jalankan Simulasi Ulang", key="run_live_button", type="primary"
-    )
-    if run_live_clicked:
+    # ------------------------------------------------- banner & simulasi live
+    render_warning_banners(in_dir, config)
+    if state["run_live_clicked"]:
         if not status.get("has_risk_proxy") and not status.get("has_risk_sim"):
-            st.sidebar.error("Folder ini tidak memiliki households_spatial.parquet/sim_households.parquet.")
+            st.sidebar.error(
+                "Folder ini tidak memiliki households_spatial.parquet/sim_households.parquet."
+            )
         elif not status.get("has_graph") or not status.get("has_tps"):
-            st.sidebar.error("Folder ini belum memiliki road_network.graphml/tps.parquet untuk simulasi live.")
+            st.sidebar.error(
+                "Folder ini belum memiliki road_network.graphml/tps.parquet untuk simulasi live."
+            )
         else:
             try:
                 hh_probe = load_gdf(in_dir / "households_spatial.parquet")
@@ -2139,22 +1820,27 @@ def main() -> None:
                     st.sidebar.warning(
                         f"AOI besar ({len(hh_probe):,} agen): simulasi live dapat memakan waktu."
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Probe jumlah agen gagal: %s", exc)
             try:
                 with st.sidebar.spinner("Menjalankan simulasi live (tidak menulis ke disk)..."):
                     live_result = run_live_simulation(
                         in_dir=in_dir,
                         scenario_name=scenario,
-                        w1=w1_raw,
-                        w2=w2_raw,
-                        w3=w3_raw,
-                        beta=beta_live,
-                        capacity_scale=capacity_scale,
-                        pickup_interval_days=pickup_live,
-                        days=int(days_live),
+                        w1=state["w1"],
+                        w2=state["w2"],
+                        w3=state["w3"],
+                        beta=state["beta"],
+                        capacity_scale=state["capacity_scale"],
+                        pickup_interval_days=state["pickup_interval_days"],
+                        days=int(state["days"]),
                         seed=42,
-                        config_path=CONFIG_PATH,
+                        config_path=config_path_for_folder(in_dir),
+                        rain_mode=state["rain_mode"],
+                        proxy_drain_road_m=state["proxy_drain_road_m"],
+                        river_visual_flush_rate=state["river_visual_flush_rate"],
+                        drain_cleanup_rate=state["drain_cleanup_rate"],
+                        randomize_initial_storage=state["randomize_initial_storage"],
                     )
                 st.session_state["live_result"] = live_result
                 st.sidebar.success(
@@ -2174,7 +1860,6 @@ def main() -> None:
         ]
     )
 
-    # Data bersama untuk tab peta & unduh
     risk_map, risk_label = load_risk_map(in_dir)
     recommended_map = load_recommended_map(in_dir, scenario)
     bottleneck_map = load_bottleneck_map(in_dir, scenario)
@@ -2182,11 +1867,12 @@ def main() -> None:
         load_isochrones(in_dir, scenario) if show_isochrones else None
     )
     bottleneck_source = bottleneck_source_label(in_dir, scenario, bottleneck_map)
-    risk_source_name, _, risk_source_kind = risk_source_info(in_dir)
+    risk_source_name, _, _ = risk_source_info(in_dir)
 
     # ---------------------------------------------------------- Tab 1: Peta
     with tab_map:
-        st.subheader(f"Peta Interaktif — {scenario} ({SCENARIO_LABELS[scenario]})")
+        scenario_label = SCENARIO_LABELS.get(scenario, scenario)
+        st.subheader(f"Peta Interaktif — {scenario} ({scenario_label})")
         badges = []
         if status.get("has_dem") is False:
             badges.append("⚠️ DEM tidak tersedia — bottleneck nonaktif (fallback medan datar)")
@@ -2197,7 +1883,6 @@ def main() -> None:
         if badges:
             st.info(" · ".join(badges))
 
-        # risk source data untuk peringatan inf
         risk_source_gdf = None
         if risk_source_name:
             risk_source_gdf = load_gdf(in_dir / risk_source_name)
@@ -2208,35 +1893,59 @@ def main() -> None:
             )
 
         kpis = compute_scenario_kpis(in_dir, scenario, config)
-        _render_kpis(kpis, scenario)
+        daily_mc = load_gdf_like_parquet(in_dir / "mc_daily.parquet")
+        render_kpis(kpis, scenario, daily_df=daily_mc)
         st.caption(
             f"Risk map: {risk_label} · Bottleneck: {bottleneck_source} · "
             f"TPS: {len(recommended_map)} baris (aktif sesuai skenario {scenario})"
         )
 
         live_result = st.session_state.get("live_result")
+        if live_result is not None and not live_result_matches(live_result, in_dir, scenario):
+            st.session_state.pop("live_result", None)
+            live_result = None
         if live_result:
             with st.expander("Hasil Simulasi Live", expanded=False):
-                _render_live_result(live_result)
+                render_live_result(live_result)
 
-        # Animasi Level 1: aktivitas pembuangan per hari (event tps/river/overflow).
+        # Animasi Level 1: aktivitas pembuangan per hari.
         st.subheader("Animasi Aktivitas Harian (Level 1)")
-        live_result_anim = st.session_state.get("live_result")
         events_frame = None
-        if live_result_anim is not None:
-            events_frame = live_result_anim.get("events_frame")
+        tps_daily = None
+        if live_result is not None:
+            events_frame = live_result.get("events_frame")
+            tps_daily = live_result.get("tps_daily_frame")
         if events_frame is None:
-            events_frame, _, _ = load_simulation_telemetry(in_dir)
+            events_frame, tps_daily_loaded, _ = load_simulation_telemetry(in_dir)
+            if tps_daily is None:
+                tps_daily = tps_daily_loaded
         if events_frame is None or events_frame.empty:
-            events_frame, _, _ = run_representative_telemetry(in_dir, days=1)
-        if events_frame is not None and not events_frame.empty:
-            days_avail = sorted(
-                int(d) for d in pd.to_numeric(events_frame["day"], errors="coerce").dropna().tolist()
+            telemetry_sig = representative_telemetry_signature(
+                in_dir, scenario, days=1, seed=42
             )
+            events_frame, tps_daily_rep, _ = _run_representative_telemetry_cached(
+                telemetry_sig, str(in_dir), scenario, days=1, seed=42
+            )
+            if tps_daily is None:
+                tps_daily = tps_daily_rep
+        if events_frame is not None and not events_frame.empty:
+            days_avail = available_event_days(events_frame)
             if days_avail:
+                if st.session_state.get("anim_day") not in days_avail:
+                    st.session_state.pop("anim_day", None)
                 day_sel = st.selectbox("Pilih hari", days_avail, key="anim_day")
                 fig_day = get_day_activity_figure(events_frame, int(day_sel))
                 st.plotly_chart(fig_day, key="chart_anim_day")
+                render_action_panel(
+                    daily_mc if daily_mc is not None else events_frame,
+                    scenario,
+                    day=None,
+                    mode="cumulative",
+                )
+                with st.expander("Animasi Peta Aktivitas (Level 2, max 400 titik/aksi/hari)", expanded=False):
+                    fig_anim = build_animated_event_map(events_frame, max_points=400)
+                    st.plotly_chart(fig_anim, key="chart_anim_map")
+                render_tps_progress(tps_daily, day=int(day_sel))
             else:
                 st.info("Frame event tersedia tetapi tidak ada baris.")
         else:
@@ -2296,9 +2005,8 @@ def main() -> None:
 
     # -------------------------------------------------- Tab 2: Analisis skenario
     with tab_scenario:
-        st.subheader("Analisis Skenario S0–S3")
+        st.subheader(f"Analisis Skenario {scenario_list[0]}–{scenario_list[-1]}")
         summary_df = load_csv(in_dir / "mc_summary.csv")
-        daily_mc = load_gdf_like_parquet(in_dir / "mc_daily.parquet")
         if summary_df is not None and not summary_df.empty and "scenario" in summary_df.columns:
             exp_meta = load_json_file(in_dir / "experiments_metadata.json")
             n_runs_text = (
@@ -2349,6 +2057,11 @@ def main() -> None:
                     "total_overflow_events_mean",
                     "total_overflow_events_std",
                     "mean_p_tps_mean",
+                    "total_direct_river_waste_kg_mean",
+                    "total_indirect_washoff_kg_mean",
+                    "total_tps_overflow_added_kg_mean",
+                    "total_drain_disposed_kg_mean",
+                    "max_mass_balance_error_kg_mean",
                 )
                 if c in summary_df.columns
             ]
@@ -2404,42 +2117,62 @@ def main() -> None:
     # ---------------------------------------------- Tab 3: Perbandingan dinamis
     with tab_compare:
         st.subheader("Perbandingan Dinamis Wilayah (2+ wilayah)")
+        version_filter = st.radio(
+            "Versi model",
+            ["v2.3", "v1.5", "Semua"],
+            horizontal=True,
+            key="compare_version_filter",
+        )
         region_entries: list[dict] = []
-        meta_keys = ("days", "n_runs", "base_seed", "zone_type")
-        meta_values: dict[str, tuple] = {}
+        meta_keys = ("model_version", "days", "n_runs", "base_seed", "zone_type")
+        meta_values: dict[str, tuple[str, tuple]] = {}
         for f in discover_folders():
+            folder = Path(f["path"])
             try:
-                meta = read_region_metadata(f["path"])
-            except Exception:
+                meta = read_region_metadata(folder)
+            except Exception as exc:
+                logger.debug("Metadata wilayah %s gagal dibaca: %s", f.get("path"), exc)
                 continue
             if not meta or not meta.get("region_name"):
                 continue
-            s = load_csv(Path(f["path"]) / "mc_summary.csv")
+            folder_version = detect_model_version(
+                folder, load_config_for_folder(folder)
+            )
+            if version_filter != "Semua" and folder_version != version_filter:
+                continue
+            s = load_csv(folder / "mc_summary.csv")
             if s is None or s.empty or "scenario" not in s.columns:
                 continue
-            key = str(meta.get("region_name"))
-            meta_values.setdefault(key, tuple(meta.get(k) for k in meta_keys))
+            base_label = str(meta.get("display_name") or meta.get("region_name"))
+            label = f"{base_label} ({folder_version})"
+            meta_versioned = dict(meta)
+            meta_versioned["model_version"] = folder_version
+            meta_values[str(folder)] = (
+                label,
+                tuple(meta_versioned.get(k) for k in meta_keys),
+            )
             region_entries.append(
                 {
-                    "label": str(meta.get("display_name") or meta.get("region_name")),
+                    "label": label,
                     "summary_df": s,
-                    "meta": meta,
-                    "path": Path(f["path"]),
+                    "meta": meta_versioned,
+                    "path": folder,
+                    "model_version": folder_version,
                 }
             )
         if len(region_entries) >= 2:
-            warnings = []
-            for key, values in meta_values.items():
-                for other_key, other in meta_values.items():
+            warnings_list = []
+            for key, (label, values) in meta_values.items():
+                for other_key, (other_label, other) in meta_values.items():
                     if other_key <= key:
                         continue
                     if values != other:
-                        warnings.append(
-                            f"Wilayah {key!r} dan {other_key!r} berbeda pada "
+                        warnings_list.append(
+                            f"Wilayah {label!r} dan {other_label!r} berbeda pada "
                             f"{', '.join(meta_keys)}: {values} vs {other}"
                         )
-            if warnings:
-                st.warning("Metadata berbeda antar wilayah:\n" + "\n".join(warnings))
+            if warnings_list:
+                st.warning("Metadata berbeda antar wilayah:\n" + "\n".join(warnings_list))
         if len(region_entries) < 2:
             st.info(
                 "Perbandingan dinamis memerlukan minimal 2 wilayah dengan `mc_summary.csv`."
@@ -2509,9 +2242,9 @@ def main() -> None:
                 status_box = st.status(
                     "Menyiapkan workspace upload terisolasi...", expanded=True
                 )
-                work_dir_str = None
+                work_dir_strs = []
                 try:
-                    workspace = prepare_upload_workspace(
+                    prepared = prepare_upload_workspace(
                         aoi_bytes=aoi_file.getvalue(),
                         aoi_filename=aoi_file.name,
                         region_name=region_name,
@@ -2521,51 +2254,77 @@ def main() -> None:
                         tps_bytes=tps_file.getvalue() if tps_file is not None else None,
                         tps_filename=tps_file.name if tps_file is not None else None,
                     )
-                    work_dir_str = workspace["work_dir"]
-                    _register_temp_cleanup(work_dir_str)
-                    status_box.write(f"Workspace: `{work_dir_str}`")
+                    workspaces = prepared if isinstance(prepared, list) else [prepared]
+                    for ws in workspaces:
+                        work_dir_strs.append(ws["work_dir"])
+                        _register_temp_cleanup(ws["work_dir"])
+                        status_box.write(f"Workspace: `{ws['work_dir']}`")
 
                     def _progress(line: str):
                         status_box.write(line)
 
                     orchestration = orchestrate_upload_pipeline(
-                        workspace,
+                        prepared,
                         n_runs=int(upload_runs),
                         days=int(upload_days),
                         seed=int(upload_seed),
                         config_path=CONFIG_PATH,
                         progress_callback=_progress,
                     )
-                    out_dir_str = orchestration["out_dir"]
-                    label_base = f"Upload: {workspace['region_name']} ({workspace['zone_type']})"
-                    existing_labels = {
-                        item.get("label") for item in st.session_state.get("uploaded_folders", [])
-                    }
-                    label = label_base
-                    suffix = 2
-                    while label in existing_labels:
-                        label = f"{label_base} #{suffix}"
-                        suffix += 1
-                    st.session_state.setdefault("uploaded_folders", []).append(
-                        {
-                            "label": label,
-                            "path": out_dir_str,
-                            "work_dir": work_dir_str,
-                            "region_name": workspace["region_name"],
-                            "zone_type": workspace["zone_type"],
-                            "n_runs": int(upload_runs),
-                            "days": int(upload_days),
-                            "seed": int(upload_seed),
-                        }
-                    )
+                    out_entries = orchestration.get("workspaces")
+                    if not isinstance(out_entries, list) or not out_entries:
+                        out_entries = [
+                            {
+                                "workspace": workspaces[0],
+                                "region_name": workspaces[0].get("region_name"),
+                                "zone_type": workspaces[0].get("zone_type"),
+                                "out_dir": orchestration.get("out_dir"),
+                                "work_dir": workspaces[0].get("work_dir"),
+                            }
+                        ]
+                    uploaded = st.session_state.setdefault("uploaded_folders", [])
+                    existing_labels = {item.get("label") for item in uploaded}
+                    uploaded_paths = []
+                    for entry in out_entries:
+                        ws_i = entry.get("workspace") or workspaces[0]
+                        region_i = entry.get("region_name") or ws_i.get("region_name")
+                        zone_i = entry.get("zone_type") or ws_i.get("zone_type")
+                        out_dir_str = entry.get("out_dir") or orchestration.get("out_dir")
+                        label_base = f"Upload: {region_i} ({zone_i})"
+                        label = label_base
+                        suffix = 2
+                        while label in existing_labels:
+                            label = f"{label_base} #{suffix}"
+                            suffix += 1
+                        existing_labels.add(label)
+                        uploaded.append(
+                            {
+                                "label": label,
+                                "path": out_dir_str,
+                                "work_dir": entry.get("work_dir") or ws_i.get("work_dir"),
+                                "region_name": region_i,
+                                "zone_type": zone_i,
+                                "n_runs": int(upload_runs),
+                                "days": int(upload_days),
+                                "seed": int(upload_seed),
+                            }
+                        )
+                        uploaded_paths.append(out_dir_str)
                     status_box.update(
                         label="Pipeline Fase 1→4 selesai.", state="complete", expanded=False
                     )
-                    st.session_state["flash_success"] = (
-                        f"Upload selesai dan terisolasi di `{out_dir_str}`. "
-                        "Folder upload dipilih otomatis."
-                    )
-                    st.session_state["pending_folder"] = out_dir_str
+                    if len(uploaded_paths) == 1:
+                        flash_msg = (
+                            f"Upload selesai dan terisolasi di `{uploaded_paths[0]}`. "
+                            "Folder upload dipilih otomatis."
+                        )
+                    else:
+                        flash_msg = (
+                            f"Upload {len(uploaded_paths)} wilayah selesai. "
+                            f"Folder pertama `{uploaded_paths[0]}` dipilih otomatis."
+                        )
+                    st.session_state["flash_success"] = flash_msg
+                    st.session_state["pending_folder"] = uploaded_paths[0]
                     st.session_state["cache_epoch"] = int(
                         st.session_state.get("cache_epoch", 0)
                     ) + 1
@@ -2577,9 +2336,11 @@ def main() -> None:
                 except Exception as exc:
                     status_box.update(label="Pipeline upload gagal.", state="error")
                     st.error(f"Gagal memproses upload: {exc}")
-                    if work_dir_str:
-                        # Pertahankan log sementara di UI; folder tetap dibersihkan saat proses keluar.
-                        st.caption(f"Workspace sementara: {work_dir_str}")
+                    if work_dir_strs:
+                        st.caption(
+                            "Workspace sementara: "
+                            + ", ".join(f"`{wd}`" for wd in work_dir_strs)
+                        )
 
         if st.session_state.get("uploaded_folders"):
             with st.expander("Daftar folder upload sesi ini", expanded=False):

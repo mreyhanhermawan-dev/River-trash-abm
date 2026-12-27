@@ -319,6 +319,58 @@ def fetch_rivers(aoi_wgs84) -> gpd.GeoDataFrame:
     return out
 
 
+DRAIN_TAGS = {"waterway": ["drain", "ditch"]}
+
+
+def fetch_drains(aoi_wgs84) -> gpd.GeoDataFrame:
+    """Ambil selokan/drainase (waterway=drain|ditch) dari OSM (PRD v2.3).
+
+    Mengembalikan GeoDataFrame kosong berskema bila OSM tidak punya data
+    (termasuk InsufficientResponseError) — sistem lalu memakai proxy.
+    """
+    logger.info("Mengambil drainase (waterway=drain|ditch) dari OSM...")
+    empty = gpd.GeoDataFrame(
+        {
+            "drain_id": pd.Series(dtype="str"),
+            "waterway": pd.Series(dtype="str"),
+        },
+        geometry=gpd.GeoSeries([], crs=4326),
+        crs=4326,
+    )
+    poly = _polygon_of(aoi_wgs84)
+    try:
+        g = _fetch_features_chunked(poly, DRAIN_TAGS)
+    except InsufficientResponseError:
+        g = gpd.GeoDataFrame()
+
+    if g.empty:
+        logger.warning("OSM tidak mengembalikan drainase untuk AOI ini (fallback proxy)")
+        return empty
+
+    g = g.reset_index()
+    g = g[
+        g.geometry.notna()
+        & g.geometry.geom_type.isin(["LineString", "MultiLineString"])
+    ].copy()
+    if g.empty:
+        return empty
+    ids = g["id"].astype(str) if "id" in g.columns else pd.Series(
+        [f"d{i}" for i in range(len(g))], index=g.index
+    )
+    wtype = (
+        g["waterway"].fillna("drain").astype(str)
+        if "waterway" in g.columns
+        else pd.Series(["drain"] * len(g), index=g.index)
+    )
+    out = gpd.GeoDataFrame(
+        {"drain_id": ids.values, "waterway": wtype.values},
+        geometry=gpd.GeoSeries(g.geometry.values),
+        crs=4326,
+    )
+    logger.info("Ditemukan %d fitur drainase", len(out))
+    return out
+
+
 def _find_local_vector(raw_dir, stem: str) -> Path | None:
     """Cari file vektor lokal dengan urutan prioritas: .geojson, .gpkg, .shp."""
     base = Path(raw_dir)

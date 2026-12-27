@@ -61,3 +61,15 @@ simulation:
 - Dashboard membaca frame telemetry (`sim_events.parquet`, `sim_tps_daily.parquet`, `sim_river_daily.parquet`) lewat `load_simulation_telemetry`; untuk folder tanpa event, satu run representatif (seed 42, 1 hari) dijalankan lewat `run_representative_telemetry`.
 - Tab peta menampilkan selector hari dan bar aktivitas (`tps`, `river`, `overflow`) lewat `get_day_activity_figure`.
 - Animasi rute fisik (graf jalan) ditunda.
+
+---
+
+## Update terakhir: koneksi antar river_id & metrik coverage/p-median
+
+- `detect_bottleneck_candidates` sekarang mempertahankan `downstream_segment_id` asli
+  (termasuk link lintas `river_id`); link yang kosong diisi dengan urutan segmen berikutnya
+  dalam rantai yang sama.
+- `run_experiments` menulis `scenario_coverage.parquet` (kolom: `scenario`,
+  `coverage_threshold_m`, `n_households`, `n_within_threshold`, `coverage_pct`,
+  `median_d_eff_tps`, `n_within_median`, `p_median_coverage_pct`) — coverage di
+  threshold 50 m dan p-median dari `d_eff_tps` per skenario.

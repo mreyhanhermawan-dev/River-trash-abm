@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import math
 from dataclasses import dataclass
 
@@ -16,6 +17,10 @@ from ..spatial.network_analysis import (
     _is_missing_node,
     compute_spatial_distances,
 )
+from ..utils import as_float as _as_float
+from .model import resolve_model_version
+
+logger = logging.getLogger(__name__)
 
 
 RECOMMENDED_TPS_REQUIRED_COLUMNS = [
@@ -44,27 +49,21 @@ class ScenarioSpec:
     recommended_tps: gpd.GeoDataFrame
 
 
-def _as_float(value, default: float = 0.0) -> float:
-    try:
-        val = float(value)
-    except (TypeError, ValueError):
-        return float(default)
-    return val if np.isfinite(val) else float(default)
-
-
 def _graph_node_dtype(G):
     """Tipe kolom ``street_node`` yang sesuai dengan node aktual graf ``G``."""
     if G is None:
         return np.dtype("object")
     try:
         nodes = list(G.nodes())
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca node graf untuk dtype street_node: %s", exc)
         nodes = []
     if not nodes:
         return np.dtype("object")
     try:
         return pd.Series(nodes).dtype
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal menentukan dtype node graf: %s", exc)
         return np.dtype("object")
 
 
@@ -192,7 +191,8 @@ def _ensure_recommended_frame(
         base = _empty_recommended_tps(crs=out.crs or crs, G=G)
         try:
             geom_name = out.geometry.name
-        except Exception:
+        except Exception as exc:
+            logger.debug("Nama kolom geometri TPS rekomendasi tidak ditemukan: %s", exc)
             geom_name = "geometry"
         # Pertahankan kolom metadata tambahan (bila ada) dengan dtype aslinya.
         for col in out.columns:
@@ -232,8 +232,8 @@ def _ensure_recommended_frame(
         node_dtype = _graph_node_dtype(G)
         try:
             out["street_node"] = out["street_node"].astype(node_dtype)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            logger.debug("Gagal konversi street_node ke dtype graf: %s", exc)
     return out
 
 
@@ -294,14 +294,16 @@ def _resolve_household_nodes(households: gpd.GeoDataFrame, G) -> list:
                 try:
                     if raw in G:
                         node = raw
-                except TypeError:
+                except TypeError as exc:
+                    logger.debug("street_node %r tidak dapat dicek pada graf: %s", raw, exc)
                     node = None
         if node is None and G is not None and G.number_of_nodes() > 0:
             geom = households.geometry.iloc[i]
             if geom is not None and not geom.is_empty:
                 try:
                     node = ox.distance.nearest_nodes(G, X=float(geom.x), Y=float(geom.y))
-                except Exception:
+                except Exception as exc:
+                    logger.debug("nearest_nodes gagal untuk rumah %d: %s", i, exc)
                     node = None
         result.append(node)
     return result
@@ -318,16 +320,16 @@ def _node_xy(node, G, fallback_geom=None) -> tuple[float, float, bool]:
                 fx, fy = float(x), float(y)
                 if np.isfinite(fx) and np.isfinite(fy):
                     return fx, fy, True
-        except Exception:
-            pass
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.debug("Koordinat node %r tidak valid: %s", node, exc)
     if fallback_geom is not None and not fallback_geom.is_empty:
         try:
             pt = fallback_geom if fallback_geom.geom_type == "Point" else fallback_geom.centroid
             fx, fy = float(pt.x), float(pt.y)
             if np.isfinite(fx) and np.isfinite(fy):
                 return fx, fy, True
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError) as exc:
+            logger.debug("Koordinat geometri fallback tidak valid: %s", exc)
     return 0.0, 0.0, False
 
 
@@ -464,7 +466,8 @@ def select_new_tps_locations(
     def _hh_geom(idx: int):
         try:
             return households_updated.geometry.iloc[idx]
-        except Exception:
+        except (IndexError, AttributeError) as exc:
+            logger.debug("Geometri rumah index %d tidak tersedia: %s", idx, exc)
             return None
 
     def _hh_xy(idx: int) -> tuple[float, float, bool]:
@@ -574,8 +577,10 @@ def select_new_tps_locations(
                 continue
             try:
                 new_tps[col] = new_tps[col].astype(tps_combined[col].dtype)
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug(
+                    "Gagal menyesuaikan dtype kolom TPS baru %r: %s", col, exc
+                )
         tps_combined = gpd.GeoDataFrame(
             pd.concat([tps_combined, new_tps], ignore_index=True),
             geometry=geom_col,
@@ -810,4 +815,105 @@ def build_scenarios(
         ),
     )
 
-    return {"S0": s0, "S1": s1, "S2": s2, "S3": s3}
+    scenarios = {"S0": s0, "S1": s1, "S2": s2, "S3": s3}
+
+    # Skenario S4-S7 hanya untuk jalur v2.3 (PRD v2.3 §8.1); jalur legacy v1.5
+    # tetap mengembalikan S0-S3 agar backward-compatible.
+    if resolve_model_version(base_params) != "v2.3":
+        return scenarios
+
+    def _params_with_door_for(source_params: dict, coverage: float | None) -> dict:
+        out = copy.deepcopy(source_params)
+        if coverage is not None:
+            zp = out.setdefault("zone_profiles", {})
+            if not isinstance(zp, dict):
+                zp = {}
+                out["zone_profiles"] = zp
+            prof = zp.setdefault(zone_type, {})
+            if not isinstance(prof, dict):
+                prof = {}
+                zp[zone_type] = prof
+            prof["door_to_door_coverage"] = float(coverage)
+            out["door_to_door_coverage"] = float(coverage)
+        return out
+
+    def _params_with_rain(rain_mode: str, trash_rack: float | None) -> dict:
+        out = copy.deepcopy(base_params)
+        rain_cfg = out.setdefault("rain", {})
+        if not isinstance(rain_cfg, dict):
+            rain_cfg = {}
+            out["rain"] = rain_cfg
+        rain_cfg["mode"] = str(rain_mode)
+        out["rain_mode"] = str(rain_mode)
+        if trash_rack is not None:
+            rain_cfg["trash_rack_efficiency"] = float(trash_rack)
+        return out
+
+    empty_rec = _ensure_recommended_frame(
+        base_tps.iloc[0:0].copy(), crs=base_crs, G=G
+    )
+
+    # S4: perluasan gerobak saja, kering, tanpa trash rack.
+    params_s4 = _params_with_rain("off", 0.0)
+    params_s4 = _params_with_door_for(params_s4, 1.0)
+    s4 = ScenarioSpec(
+        name="S4",
+        label="Perluasan Gerobak",
+        description=(
+            "Cakupan layanan gerobak door-to-door 100%, baseline kering, "
+            "tanpa trash rack."
+        ),
+        households_spatial=base_households.copy(),
+        tps=base_tps.copy(),
+        river_bottleneck=base_river.copy(),
+        params=params_s4,
+        recommended_tps=_ensure_recommended_frame(empty_rec.copy(), crs=base_crs, G=G),
+    )
+
+    # S5: baseline + hujan stokastik.
+    params_s5 = _params_with_rain("stochastic", 0.0)
+    s5 = ScenarioSpec(
+        name="S5",
+        label="Baseline + Hujan",
+        description="Baseline kering diganti hujan stokastik tanpa trash rack.",
+        households_spatial=base_households.copy(),
+        tps=base_tps.copy(),
+        river_bottleneck=base_river.copy(),
+        params=params_s5,
+        recommended_tps=_ensure_recommended_frame(empty_rec.copy(), crs=base_crs, G=G),
+    )
+
+    # S6: baseline + hujan + trash rack 0.75.
+    params_s6 = _params_with_rain("stochastic", 0.75)
+    s6 = ScenarioSpec(
+        name="S6",
+        label="Baseline + Hujan + Trash Rack",
+        description=(
+            "Baseline dengan hujan stokastik dan trash rack efficiency 0.75."
+        ),
+        households_spatial=base_households.copy(),
+        tps=base_tps.copy(),
+        river_bottleneck=base_river.copy(),
+        params=params_s6,
+        recommended_tps=_ensure_recommended_frame(empty_rec.copy(), crs=base_crs, G=G),
+    )
+
+    # S7: gerobak + trash rack + hujan.
+    params_s7 = _params_with_rain("stochastic", 0.75)
+    params_s7 = _params_with_door_for(params_s7, 1.0)
+    s7 = ScenarioSpec(
+        name="S7",
+        label="Gerobak + Trash Rack + Hujan",
+        description=(
+            "Cakupan gerobak door-to-door 100%, hujan stokastik, dan trash "
+            "rack efficiency 0.75."
+        ),
+        households_spatial=base_households.copy(),
+        tps=base_tps.copy(),
+        river_bottleneck=base_river.copy(),
+        params=params_s7,
+        recommended_tps=_ensure_recommended_frame(empty_rec.copy(), crs=base_crs, G=G),
+    )
+
+    scenarios.update({"S4": s4, "S5": s5, "S6": s6, "S7": s7})
+    return scenarios

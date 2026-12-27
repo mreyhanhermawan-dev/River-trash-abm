@@ -9,50 +9,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import geopandas as gpd
-import numpy as np
 import osmnx as ox
-import pandas as pd
 import yaml
 
+from ..regions import read_zone_type
 from ..simulation.scenarios import build_scenarios
+from ..simulation.model import resolve_model_version
+from ..utils import json_default as _json_default
 from .monte_carlo import run_monte_carlo
-from .analysis import build_convergence_frame, build_paired_differences_frame
+from .analysis import build_scenario_coverage
 from .sensitivity import build_sensitivity_summary, run_sensitivity_analysis
 
 logger = logging.getLogger("experiments")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "config" / "default_params.yaml"
-
-
-def _json_default(value):
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, (set, tuple)):
-        return list(value)
-    return str(value)
-
-
-def _read_zone_type(in_dir: Path) -> str:
-    aoi_path = in_dir / "aoi_utm.geojson"
-    if not aoi_path.exists():
-        logger.warning("aoi_utm.geojson tidak ditemukan -> zone_type fallback 'dense'")
-        return "dense"
-    try:
-        aoi = gpd.read_file(aoi_path)
-        if "zone_type" in aoi.columns:
-            values = [
-                str(v).strip()
-                for v in aoi["zone_type"].dropna().tolist()
-                if str(v).strip()
-            ]
-            if values:
-                return values[0]
-    except Exception as exc:  # pragma: no cover - tergantung file eksternal
-        logger.warning("Gagal membaca zone_type dari aoi_utm.geojson: %s", exc)
-    logger.warning("zone_type tidak ditemukan di AOI -> fallback 'dense'")
-    return "dense"
+V23_CONFIG = PROJECT_ROOT / "config" / "default_params_v2_3.yaml"
 
 
 def run_experiments(
@@ -60,8 +31,8 @@ def run_experiments(
     n_runs: int = 30,
     days: int = 30,
     base_seed: int = 42,
-    backend: str = "threads",
-    n_jobs: int = -1,
+    backend: str = "sequential",
+    n_jobs: int = 1,
     config_path=DEFAULT_CONFIG,
     n_new_tps: int | None = None,
     new_tps_capacity_kg: float | None = None,
@@ -78,7 +49,7 @@ def run_experiments(
     households_spatial = gpd.read_parquet(in_dir / "households_spatial.parquet")
     tps = gpd.read_parquet(in_dir / "tps.parquet")
     river_bottleneck = gpd.read_parquet(in_dir / "river_bottleneck.parquet")
-    zone_type = _read_zone_type(in_dir)
+    zone_type = read_zone_type(in_dir)
 
     logger.info(
         "Fase 4: %d rumah, %d TPS, %d segmen sungai, zone=%s, %d run x %d hari, backend=%s",
@@ -106,7 +77,8 @@ def run_experiments(
     )
     build_duration_s = time.perf_counter() - t_build
     logger.info(
-        "Skenario S0-S3 dibangun dalam %.2f s; menjalankan Monte Carlo backend=%s n_jobs=%d",
+        "Skenario (%d) dibangun dalam %.2f s; menjalankan Monte Carlo backend=%s n_jobs=%d",
+        len(scenarios),
         build_duration_s,
         backend,
         int(n_jobs),
@@ -138,6 +110,10 @@ def run_experiments(
     river_df.to_parquet(in_dir / "mc_river_bottleneck.parquet", index=False)
     recommended_tps.to_parquet(in_dir / "recommended_tps.parquet", index=False)
 
+    coverage_frame = build_scenario_coverage(scenarios)
+    if not coverage_frame.empty:
+        coverage_frame.to_parquet(in_dir / "scenario_coverage.parquet", index=False)
+
     convergence_frame = result.get("convergence_frame")
     if convergence_frame is not None:
         convergence_frame.to_parquet(in_dir / "mc_convergence.parquet", index=False)
@@ -165,11 +141,17 @@ def run_experiments(
 
     scenario_metadata = {}
     for name, spec in scenarios.items():
+        rain_cfg = spec.params.get("rain", {}) if isinstance(spec.params, dict) else {}
+        if not isinstance(rain_cfg, dict):
+            rain_cfg = {}
         scenario_metadata[name] = {
             "label": spec.label,
             "description": spec.description,
             "tps_count": int(len(spec.tps)),
             "recommended_tps_count": int(len(spec.recommended_tps)),
+            "model_version": str(spec.params.get("model_version", "")),
+            "rain_mode": str(rain_cfg.get("mode", "off")),
+            "trash_rack_efficiency": float(rain_cfg.get("trash_rack_efficiency", 0.0) or 0.0),
         }
 
     metadata = {
@@ -177,12 +159,13 @@ def run_experiments(
         "in_dir": str(in_dir),
         "config": str(config_path),
         "zone_type": zone_type,
+        "model_version": str(resolve_model_version(params)),
         "n_runs": int(n_runs),
         "days": int(days),
         "base_seed": int(base_seed),
         "seeds": result["seeds"],
         "backend": result["backend"],
-        "n_jobs": int(n_jobs),
+        "n_jobs": int(result.get("n_jobs", 1)),
         "duration_s": result["duration_s"],
         "scenario_build_duration_s": round(build_duration_s, 4),
         "duration_total_s": round(time.perf_counter() - t_total, 4),
@@ -210,6 +193,7 @@ def run_experiments(
             "recommended_tps": "recommended_tps.parquet",
             "convergence": "mc_convergence.parquet",
             "paired_diffs": "mc_paired_diffs.parquet",
+            "scenario_coverage": "scenario_coverage.parquet",
             "sensitivity": "sensitivity.csv",
             "sensitivity_summary": "sensitivity_summary.csv",
         },
@@ -231,10 +215,11 @@ def run_experiments(
                 row.get("river_reduction_pct_mean", 0.0),
             )
     logger.info(
-        "Fase 4 selesai: %d skenario x %d run, backend=%s, durasi MC %.2fs (total %.2fs)",
+        "Fase 4 selesai: %d skenario x %d run, backend=%s n_jobs=%d, durasi MC %.2fs (total %.2fs)",
         len(scenarios),
         int(n_runs),
         result["backend"],
+        int(result.get("n_jobs", 1)),
         result["duration_s"],
         metadata["duration_total_s"],
     )
@@ -263,11 +248,20 @@ def _parse_args():
     p.add_argument("--base-seed", type=int, default=42, help="Seed dasar (paired seeds)")
     p.add_argument(
         "--backend",
-        default="threads",
-        choices=["threads", "loky", "sequential"],
-        help="Backend joblib",
+        type=str,
+        default="sequential",
+        choices=["sequential", "loky"],
+        help=(
+            "Backend eksekusi Monte Carlo: 'sequential' (default, stabil) "
+            "atau 'loky' (multi-proses)."
+        ),
     )
-    p.add_argument("--n-jobs", type=int, default=-1, help="Jumlah job joblib")
+    p.add_argument(
+        "--n-jobs",
+        type=int,
+        default=1,
+        help="Jumlah worker untuk backend 'loky' (diabaikan saat 'sequential').",
+    )
     p.add_argument(
         "--s1-new-tps",
         type=int,
@@ -286,7 +280,7 @@ def _parse_args():
         default=None,
         help="Override jarak minimum antar TPS baru S1 dalam meter",
     )
-    p.add_argument("--config", default=str(DEFAULT_CONFIG))
+    p.add_argument("--config", default=str(V23_CONFIG))
     p.add_argument(
         "--run-sensitivity",
         action="store_true",

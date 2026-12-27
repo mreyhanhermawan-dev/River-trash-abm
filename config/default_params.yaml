@@ -57,6 +57,7 @@ simulation:
   default_tps_capacity_kg: 1000.0
   default_pickup_interval_days: 2
   burn_in_days: 0
+  randomize_initial_storage: true
 
 scenarios:
   s1_new_tps_count: 2
@@ -64,3 +65,61 @@ scenarios:
   s1_min_distance_m: 100.0
   s2_pickup_interval_days: 1
   s3_attitude_boost: 0.15
+
+# ============================ v2.3 (PRD v2.3) ============================
+# Blok berikut hanya aktif bila model_version == "v2.3".
+# Jalur "v1.5" tetap memakai parameter di atas (backward-compatible).
+
+model_version: "v1.5"   # default tetap v1.5; set "v2.3" untuk perilaku baru
+
+drain_access_enabled: true
+
+nested_softmax:
+  softmax_tau: 6.0
+  delta_sungai: -0.05
+  delta_selokan: -0.25
+  delta_bakar: -0.25
+  d_max_river_m: 200.0
+  lambda_tps_m: 250.0
+  lambda_river_m: 100.0
+  lambda_drain_m: 50.0
+
+drainage:
+  max_osm_drain_distance_m: 50.0
+  proxy_drain_road_m: 10.0
+  proxy_drain_isolated_m: 30.0
+  osm_drain_coverage_threshold: 0.50
+  max_drain_catchment_m: 500.0
+  local_dirty_ref_kg: 50.0
+
+rain:
+  mode: "off"                # "off" | "stochastic" | "constant"
+  probability_per_day: 0.25
+  intensity_min: 0.3
+  intensity_max: 1.0
+  default_intensity: 0.0     # dipakai saat mode == "constant"
+  washoff_base_rate: 0.40
+  washoff_slope_gain: 5.0
+  overflow_washoff_rate: 0.25
+  overflow_cleanup_ratio: 1.0
+  trash_rack_efficiency: 0.0
+
+river_visual:
+  flush_rate: 0.15
+
+drainage_cleanup:
+  rate: 0.0
+
+zone_profiles:
+  dense:
+    door_to_door_coverage: 0.10
+    allow_burning: false
+    yard_factor: 0.0
+  residential:
+    door_to_door_coverage: 0.70
+    allow_burning: true
+    yard_factor: 0.6
+
+adaptive_attitude:
+  enabled: false
+  eta_att: 0.02

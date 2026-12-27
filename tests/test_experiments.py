@@ -222,18 +222,19 @@ def test_monte_carlo_paired_seeds_and_aggregation():
         base_seed=42,
     )
     seq = run_monte_carlo(scenarios, backend="sequential", **common)
-    thr = run_monte_carlo(scenarios, backend="threads", n_jobs=2, **common)
+    seq2 = run_monte_carlo(scenarios, backend="sequential", n_jobs=1, **common)
 
     runs_seq = seq["runs_df"]
-    runs_thr = thr["runs_df"]
+    runs_thr = seq2["runs_df"]
     assert seq["seeds"] == [42, 43, 44, 45]
-    assert thr["seeds"] == [42, 43, 44, 45]
+    assert seq2["seeds"] == [42, 43, 44, 45]
     assert seq["backend"] == "sequential"
-    assert thr["backend"] == "threads"
+    assert seq2["backend"] == "sequential"
+    assert seq["n_jobs"] == 1 and seq2["n_jobs"] == 1
     assert len(runs_seq) == 4 * 4
     assert len(runs_thr) == 4 * 4
 
-    # Paired deterministic seeds: hasil sequential & threads identik.
+    # Paired deterministic seeds: eksekusi sequential identik antar pemanggilan.
     assert runs_seq["scenario"].tolist() == runs_thr["scenario"].tolist()
     assert runs_seq["seed"].tolist() == runs_thr["seed"].tolist()
     for scenario in scenarios:
@@ -309,9 +310,9 @@ def test_monte_carlo_paired_seeds_and_aggregation():
         )
 
     assert len(seq["recommended_tps"]) == 2
-    assert len(thr["recommended_tps"]) == 2
+    assert len(seq2["recommended_tps"]) == 2
     assert seq["duration_s"] >= 0.0
-    assert thr["duration_s"] >= 0.0
+    assert seq2["duration_s"] >= 0.0
 
     # Tambahan PERBAIKAN: median & CI95 pada summary.
     for scenario in scenarios:
@@ -501,13 +502,32 @@ def test_monte_carlo_speed_1000_agents():
         n_runs=30,
         days=30,
         base_seed=42,
-        backend="threads",
-        n_jobs=-1,
+        backend="sequential",
+        n_jobs=1,
     )
     elapsed = time.perf_counter() - t0
     assert len(result["runs_df"]) == 30
+    assert result["backend"] == "sequential"
+    assert result["n_jobs"] == 1
     assert result["duration_s"] < 30.0
     assert elapsed < 30.0
+
+
+def test_monte_carlo_rejects_threads_backend():
+    G, households, tps, river = _fixture()
+    scenarios = build_scenarios(
+        households, tps, river, G, _params(), zone_type="dense"
+    )
+    with pytest.raises(ValueError, match="threads"):
+        run_monte_carlo(
+            scenarios,
+            zone_type="dense",
+            n_runs=1,
+            days=2,
+            base_seed=42,
+            backend="threads",
+            n_jobs=2,
+        )
 
 
 def test_s1_min_distance_and_fallback():

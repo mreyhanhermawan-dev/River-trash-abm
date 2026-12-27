@@ -24,6 +24,60 @@ PAIRED_DIFF_COLUMNS = [
     "diff_pct",
 ]
 
+COVERAGE_COLUMNS = [
+    "scenario",
+    "coverage_threshold_m",
+    "n_households",
+    "n_within_threshold",
+    "coverage_pct",
+    "median_d_eff_tps",
+    "n_within_median",
+    "p_median_coverage_pct",
+]
+
+DEFAULT_COVERAGE_THRESHOLD_M = 50.0
+
+
+def build_scenario_coverage(scenarios) -> pd.DataFrame:
+    """Metrik coverage/p-median dari jarak efektif TPS per skenario.
+
+    Untuk setiap skenario: rumah dengan ``d_eff_tps <= threshold`` dihitung
+    (coverage), median ``d_eff_tps`` didefinisikan sebagai p-median dan
+    rasio rumah di dalam median ikut dihitung.
+    """
+    rows: list[dict] = []
+    for name, spec in (scenarios or {}).items():
+        hh = getattr(spec, "households_spatial", None)
+        if hh is None or hh.empty or "d_eff_tps" not in hh.columns:
+            continue
+        vals = pd.to_numeric(hh["d_eff_tps"], errors="coerce").dropna()
+        arr = vals.to_numpy(dtype=float)
+        arr = arr[np.isfinite(arr)]
+        n = int(len(arr))
+        threshold = float(DEFAULT_COVERAGE_THRESHOLD_M)
+        within = int((arr <= threshold).sum()) if n else 0
+        if n:
+            median = float(np.median(arr))
+            n_within_median = int((arr <= median).sum())
+        else:
+            median = float("nan")
+            n_within_median = 0
+        rows.append(
+            {
+                "scenario": str(name),
+                "coverage_threshold_m": threshold,
+                "n_households": n,
+                "n_within_threshold": int(within),
+                "coverage_pct": float(within / n * 100.0) if n else float("nan"),
+                "median_d_eff_tps": float(median) if n else float("nan"),
+                "n_within_median": int(n_within_median),
+                "p_median_coverage_pct": float(n_within_median / n * 100.0)
+                if n
+                else float("nan"),
+            }
+        )
+    return pd.DataFrame(rows, columns=COVERAGE_COLUMNS)
+
 
 def _finite_values(values) -> np.ndarray:
     arr = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=float)

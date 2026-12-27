@@ -9,6 +9,7 @@ REQUIRED_COLUMNS = {
     "roads": {"road_id", "highway", "length_m"},
     "rivers": {"river_id", "river_name"},
     "tps_points": {"tps_id", "capacity_kg", "pickup_interval"},
+    "drains": {"drain_id", "waterway"},
 }
 
 ZONE_TYPES = {"dense", "residential"}

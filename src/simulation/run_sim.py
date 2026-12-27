@@ -8,43 +8,16 @@ import time
 from pathlib import Path
 
 import geopandas as gpd
-import numpy as np
-import pandas as pd
 import yaml
 from shapely.geometry import Point
 
+from ..regions import read_zone_type
+from ..utils import json_default as _json_default
 from .model import WasteSimulationModel
 
 logger = logging.getLogger("simulation")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "config" / "default_params.yaml"
-
-
-def _json_default(value):
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, (set, tuple)):
-        return list(value)
-    return str(value)
-
-
-def _read_zone_type(in_dir: Path) -> str:
-    aoi_path = in_dir / "aoi_utm.geojson"
-    if not aoi_path.exists():
-        logger.warning("aoi_utm.geojson tidak ditemukan -> zone_type fallback 'dense'")
-        return "dense"
-    try:
-        aoi = gpd.read_file(aoi_path)
-        if "zone_type" in aoi.columns:
-            values = [str(v).strip() for v in aoi["zone_type"].dropna().tolist() if str(v).strip()]
-            if values:
-                return values[0]
-    except Exception as exc:  # pragma: no cover - tergantung file eksternal
-        logger.warning("Gagal membaca zone_type dari aoi_utm.geojson: %s", exc)
-    logger.warning("zone_type tidak ditemukan di AOI -> fallback 'dense'")
-    return "dense"
 
 
 def _households_to_geodataframe(
@@ -127,7 +100,7 @@ def run_simulation(
     households_spatial = gpd.read_parquet(in_dir / "households_spatial.parquet")
     tps = gpd.read_parquet(in_dir / "tps.parquet")
     river_bottleneck = gpd.read_parquet(in_dir / "river_bottleneck.parquet")
-    zone_type = _read_zone_type(in_dir)
+    zone_type = read_zone_type(in_dir)
 
     sim_cfg = params.get("simulation", {}) if isinstance(params, dict) else {}
     configured_days = int(sim_cfg.get("simulation_days", 30))

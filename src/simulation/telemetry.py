@@ -6,8 +6,12 @@ ditambahkan kolom ``lon``/``lat`` (EPSG:4326) untuk visualisasi dashboard.
 """
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 RAW_EVENT_COLUMNS = [
     "day",
@@ -15,6 +19,7 @@ RAW_EVENT_COLUMNS = [
     "agent_id",
     "building_id",
     "weight",
+    "house_count",
     "action",
     "waste_kg",
     "target_type",
@@ -43,6 +48,8 @@ TPS_DAILY_COLUMNS = [
     "accepted_kg",
     "rejected_events",
     "pickup_events",
+    "tps_overflow_pile_kg",
+    "tps_overflow_collected_kg",
 ]
 
 RIVER_DAILY_COLUMNS = [
@@ -51,9 +58,13 @@ RIVER_DAILY_COLUMNS = [
     "local_waste_kg",
     "local_waste_kg_daily",
     "cumulative_waste_kg",
+    "direct_river_waste_kg",
+    "indirect_washoff_kg",
 ]
 
-EVENT_ACTIONS = ("tps", "river", "overflow")
+# Aksi v2.3: tps, tps_overflow, river, drain, burn.
+# "overflow" dipertahankan untuk kompatibilitas jalur legacy v1.5.
+EVENT_ACTIONS = ("tps", "tps_overflow", "river", "drain", "burn", "overflow")
 
 
 def _empty_frame(columns: list[str]) -> pd.DataFrame:
@@ -95,9 +106,9 @@ def _to_wgs84_arrays(
         lon_f, lat_f = transformer.transform(x[finite], y[finite])
         lon[finite] = np.asarray(lon_f, dtype=float)
         lat[finite] = np.asarray(lat_f, dtype=float)
-    except Exception:
+    except Exception as exc:
         # Transformasi gagal: biarkan NaN agar tidak menampilkan koordinat salah.
-        pass
+        logger.debug("Transformasi koordinat CRS %r ke EPSG:4326 gagal: %s", crs, exc)
     return lon, lat
 
 

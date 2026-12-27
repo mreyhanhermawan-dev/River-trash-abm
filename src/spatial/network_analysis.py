@@ -12,28 +12,9 @@ import numpy as np
 import osmnx as ox
 import pandas as pd
 
+from ..utils import as_bool as _as_bool, as_float as _as_float
+
 logger = logging.getLogger(__name__)
-
-
-def _as_bool(value) -> bool:
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    if value is None:
-        return False
-    try:
-        if pd.isna(value):
-            return False
-    except (TypeError, ValueError):
-        pass
-    return str(value).strip().lower() in ("true", "1", "yes")
-
-
-def _as_float(value, default: float = 0.0) -> float:
-    try:
-        val = float(value)
-    except (TypeError, ValueError):
-        return default
-    return val if np.isfinite(val) else default
 
 
 def _is_missing_node(value) -> bool:
@@ -96,17 +77,6 @@ def _lookup_node(raw, node_map: dict):
     if _is_missing_node(raw):
         return None
     return node_map.get(_canonical_node_key(raw))
-
-
-def add_effective_length(G, beta: float = 5.0):
-    """Tambah atribut edge `effective_length` dengan penalti tanjakan."""
-    for _, _, data in G.edges(data=True):
-        grade = _as_float(data.get("grade", 0.0), 0.0)
-        length = _as_float(data.get("length", 0.0), 0.0)
-        if length < 0.0:
-            length = 0.0
-        data["effective_length"] = length * (1.0 + float(beta) * max(0.0, grade))
-    return G
 
 
 def _effective_length_of(data, beta: float = 5.0) -> float:
@@ -236,6 +206,169 @@ def _distance_columns(g, hh_nodes, dist_map, source_map, col_dist, col_id, isola
     return g
 
 
+def compute_drain_distances(
+    households: gpd.GeoDataFrame,
+    drains: gpd.GeoDataFrame | None,
+    G,
+    drainage_params: dict | None = None,
+    beta: float = 5.0,
+    isolated_factor: float = 1.3,
+) -> gpd.GeoDataFrame:
+    """Tambah `d_eff_selokan` + `drain_source` (aturan per-wilayah, PRD v2.3 §5.2).
+
+    - `drains` kosong atau `osm_drain_coverage < threshold` -> seluruh wilayah
+      memakai proxy (`proxy_drain_road_m` / `proxy_drain_isolated_m`).
+    - `osm_drain_coverage >= threshold` -> seluruh wilayah memakai jarak OSM
+      (`d_eff_drain_osm`); hanya isolated/tak terjangkau yang fallback
+      Euclidean * isolated_factor ke drain OSM terdekat.
+    """
+    params = drainage_params if isinstance(drainage_params, dict) else {}
+    proxy_road = _as_float(params.get("proxy_drain_road_m", 10.0), 10.0)
+    proxy_iso = _as_float(params.get("proxy_drain_isolated_m", 30.0), 30.0)
+    max_osm = _as_float(params.get("max_osm_drain_distance_m", 50.0), 50.0)
+    threshold = _as_float(params.get("osm_drain_coverage_threshold", 0.50), 0.50)
+    if threshold <= 0.0:
+        threshold = 0.50
+
+    g = households.copy().reset_index(drop=True)
+    n = len(g)
+    d_vals = np.full(n, float(proxy_road), dtype=float)
+    src_vals = np.full(n, "proxy", dtype=object)
+    coverage = 0.0
+    osm_mode = False
+    g["d_eff_drain_osm"] = np.full(n, float("inf"), dtype=float)
+
+    drains_use = drains
+    if drains_use is not None and not drains_use.empty:
+        drains_use = drains_use.copy()
+        if "waterway" in drains_use.columns:
+            wt = drains_use["waterway"].fillna("").astype(str).str.lower()
+            drains_use = drains_use[wt.isin(["drain", "ditch"])]
+        geom = drains_use.geometry
+        valid = geom.notna() & ~geom.is_empty
+        # LineString dipakai langsung; tipe lain (mis. titik) dibuang agar
+        # interpolasi titik tengah aman.
+        valid &= geom.geom_type.isin(["LineString", "MultiLineString"])
+        drains_use = drains_use[valid]
+    if drains_use is None or drains_use.empty:
+        logger.info(
+            "Layer drain OSM kosong -> region_drain_mode=proxy (d_eff_selokan=%.0f m)", proxy_road
+        )
+    else:
+        D = _to_effective_digraph(G, beta)
+        graph_empty = D.number_of_nodes() == 0
+        G_rev = D.reverse(copy=False) if not graph_empty else None
+        mids = drains_use.geometry.interpolate(0.5, normalized=True)
+        graph_crs = G.graph.get("crs")
+        if graph_crs is not None and mids.crs is not None and mids.crs != graph_crs:
+            mids = mids.to_crs(graph_crs)
+        if graph_empty or mids.empty:
+            logger.info("Graf kosong / drain tanpa titik -> region_drain_mode=proxy")
+        else:
+            nodes, dists = ox.distance.nearest_nodes(
+                G, X=mids.geometry.x.to_numpy(), Y=mids.geometry.y.to_numpy(), return_dist=True
+            )
+            drain_sources = []
+            if "drain_id" in drains_use.columns:
+                drain_ids = drains_use["drain_id"].astype(str).tolist()
+            else:
+                drain_ids = [f"DRAIN-{i + 1:05d}" for i in range(len(drains_use))]
+            for node, drain_id, snap in zip(nodes, drain_ids, dists):
+                if _is_missing_node(node):
+                    continue
+                drain_sources.append((node, str(drain_id), _as_float(snap, 0.0)))
+            dist_map, _src = _multi_source_dijkstra_with_offsets(G_rev, drain_sources)
+
+            d_osm = np.full(n, float("inf"), dtype=float)
+            hh_nodes = [None] * n
+            if "street_node" in g.columns and n:
+                hh_map = _resolve_node_map(g["street_node"].tolist(), G)
+                hh_nodes = [_lookup_node(v, hh_map) for v in g["street_node"].tolist()]
+            iso_flags = (
+                g["isolated"].map(_as_bool).to_numpy()
+                if "isolated" in g.columns
+                else np.zeros(n, dtype=bool)
+            )
+            non_iso_idx = np.where(~iso_flags)[0]
+
+            snap_series = (
+                pd.to_numeric(g.get("snap_distance_m", pd.Series(np.zeros(n))), errors="coerce")
+                .fillna(0.0)
+                .to_numpy(dtype=float)
+                if n
+                else np.zeros(0)
+            )
+            for i in range(n):
+                node = hh_nodes[i]
+                if node is None or node not in dist_map:
+                    continue
+                d_osm[i] = float(dist_map[node]) + float(snap_series[i])
+
+            within = (d_osm <= max_osm) & np.isfinite(d_osm)
+            n_non_iso = int(len(non_iso_idx))
+            coverage = float(within[non_iso_idx].sum() / n_non_iso) if n_non_iso else 0.0
+
+            if coverage >= threshold:
+                # Mode OSM untuk seluruh wilayah (monoton, tanpa cutoff lompat ke proxy).
+                osm_mode = True
+                target_crs = getattr(g, "crs", None) or getattr(drains_use, "crs", None)
+                drain_geoms = list(drains_use.geometry)
+                if (
+                    target_crs is not None
+                    and getattr(drains_use, "crs", None) is not None
+                    and drains_use.crs != target_crs
+                ):
+                    drain_geoms = list(drains_use.geometry.to_crs(target_crs))
+                hh_geoms = g.geometry
+                if (
+                    target_crs is not None
+                    and getattr(g, "crs", None) is not None
+                    and g.crs != target_crs
+                ):
+                    hh_geoms = g.geometry.to_crs(target_crs)
+                for i in range(n):
+                    if np.isfinite(d_osm[i]):
+                        d_vals[i] = float(d_osm[i])
+                        src_vals[i] = "osm"
+                    elif iso_flags[i] and drain_geoms:
+                        # fallback Euclidean * isolated_factor ke drain terdekat
+                        pt = hh_geoms.iloc[i]
+                        dmin = min(pt.distance(geom2) for geom2 in drain_geoms)
+                        d_vals[i] = float(min(dmin * isolated_factor, proxy_iso))
+                        src_vals[i] = "proxy"
+                    else:
+                        d_vals[i] = float(proxy_road)
+                        src_vals[i] = "proxy"
+                logger.info(
+                    "region_drain_mode=osm (coverage %.2f >= %.2f)", coverage, threshold
+                )
+            else:
+                logger.info(
+                    "region_drain_mode=proxy (coverage %.2f < %.2f)", coverage, threshold
+                )
+            # simpan jarak osm mentah untuk audit/sensitivitas
+            g["d_eff_drain_osm"] = d_osm
+
+    if "isolated" in g.columns:
+        iso = g["isolated"].map(_as_bool).to_numpy()
+    else:
+        iso = np.zeros(n, dtype=bool)
+    # Proxy & isolated: pastikan pakai nilai isolated (hanya mode proxy region).
+    mask_proxy_iso = iso & (src_vals == "proxy") & (not osm_mode)
+    if mask_proxy_iso.any():
+        snaps = (
+            pd.to_numeric(g.get("snap_distance_m", pd.Series(np.zeros(n))), errors="coerce")
+            .fillna(0.0)
+            .to_numpy()
+        )
+        d_vals[mask_proxy_iso] = np.minimum(snaps[mask_proxy_iso], proxy_iso)
+
+    g["d_eff_selokan"] = d_vals
+    g["drain_source"] = src_vals
+    g["osm_drain_coverage"] = float(coverage)
+    return g
+
+
 def compute_spatial_distances(
     households: gpd.GeoDataFrame,
     tps: gpd.GeoDataFrame,
@@ -251,11 +384,11 @@ def compute_spatial_distances(
     if "isolated" in g.columns:
         n_iso = int(g["isolated"].map(_as_bool).sum())
         if n_iso:
-            logger.warning("%d/%d rumah isolated=True -> offset Euclidean x%.1f", n_iso, len(g), isolated_factor)
+            logger.debug("%d/%d rumah isolated=True -> offset Euclidean x%.1f", n_iso, len(g), isolated_factor)
     if tps is not None and not tps.empty and "isolated" in tps.columns:
         n_iso_tps = int(tps["isolated"].map(_as_bool).sum())
         if n_iso_tps:
-            logger.warning("%d/%d TPS isolated=True -> offset Euclidean x%.1f", n_iso_tps, len(tps), isolated_factor)
+            logger.debug("%d/%d TPS isolated=True -> offset Euclidean x%.1f", n_iso_tps, len(tps), isolated_factor)
 
     # Resolusi node (int/str/tuple GraphML) untuk rumah & TPS.
     hh_nodes = []
@@ -313,7 +446,7 @@ def compute_spatial_distances(
         valid = geom.notna() & ~geom.is_empty & (geom.length > 0)
         rivers_use = rivers_use[valid].copy()
     if rivers_use is None or rivers_use.empty:
-        logger.warning("Tidak ada segmen sungai aliran -> d_eff_sungai = inf")
+        logger.debug("Tidak ada segmen sungai aliran -> d_eff_sungai = inf")
     elif not graph_empty:
         mid = rivers_use.geometry.interpolate(0.5, normalized=True)
         graph_crs = G.graph.get("crs")
@@ -351,5 +484,5 @@ def compute_spatial_distances(
     if n_inf_tps:
         logger.warning("%d/%d rumah unreachable ke TPS -> d_eff_tps = inf", n_inf_tps, len(g))
     if n_inf_riv:
-        logger.warning("%d/%d rumah unreachable ke sungai -> d_eff_sungai = inf", n_inf_riv, len(g))
+        logger.debug("%d/%d rumah unreachable ke sungai -> d_eff_sungai = inf", n_inf_riv, len(g))
     return g

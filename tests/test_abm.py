@@ -226,6 +226,8 @@ def test_overflow_feedback():
     assert tps.status_factor() == 0.0
 
     agent = model.household_agents[0]
+    # Isi awal tong sekarang berosilasi; reset agar nilai eksplisit tetap 2.5 kg.
+    agent.current_waste_kg = 0.0
     model.run(1)
 
     assert agent.last_action == "river"

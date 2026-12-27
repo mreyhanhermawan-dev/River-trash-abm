@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +17,8 @@ import yaml
 from ..data_pipeline.elevation import graph_has_dem
 from .bottleneck import detect_bottleneck_candidates
 from .clustering import cluster_households
-from .network_analysis import compute_spatial_distances
+from .drainage_catchment import map_drainage_catchment
+from .network_analysis import compute_drain_distances, compute_spatial_distances
 
 logger = logging.getLogger("spatial")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +62,58 @@ def run_spatial(in_dir, config_path=DEFAULT_CONFIG) -> dict:
         beta=beta,
         isolated_factor=isolated_factor,
     )
+    # --- v2.3: drainase (jarak selokan per-wilayah + catchment proksi) ---
+    drains_path = in_dir / "drains.parquet"
+    drains = gpd.read_parquet(drains_path) if drains_path.exists() else None
+    drain_access_enabled = bool(params.get("drain_access_enabled", True))
+    if drain_access_enabled:
+        households_spatial = compute_drain_distances(
+            households_spatial,
+            drains,
+            G,
+            drainage_params=params.get("drainage", {}),
+            beta=beta,
+            isolated_factor=isolated_factor,
+        )
+    else:
+        households_spatial["d_eff_selokan"] = float("inf")
+        households_spatial["drain_source"] = "disabled"
+        households_spatial["osm_drain_coverage"] = 0.0
+
+    max_catchment_m = float(
+        params.get("drainage", {}).get("max_drain_catchment_m", 500.0)
+    )
+    hh_catch = map_drainage_catchment(
+        G,
+        households_spatial,
+        rivers,
+        has_dem=has_dem,
+        max_catchment_m=max_catchment_m,
+        isolated_factor=isolated_factor,
+        beta=beta,
+    )
+    households_spatial["drain_target_river_segment_id"] = hh_catch[
+        "target_river_segment_id"
+    ].to_numpy()
+    households_spatial["catchment_source"] = hh_catch["catchment_source"].to_numpy()
+    households_spatial["drain_slope_proxy"] = hh_catch["drain_slope_proxy"].to_numpy()
+
+    tps_catch = map_drainage_catchment(
+        G,
+        tps,
+        rivers,
+        has_dem=has_dem,
+        max_catchment_m=max_catchment_m,
+        isolated_factor=isolated_factor,
+        beta=beta,
+    )
+    if len(tps):
+        tps["overflow_target_river_segment_id"] = tps_catch[
+            "target_river_segment_id"
+        ].to_numpy()
+        tps["catchment_source"] = tps_catch["catchment_source"].to_numpy()
+        tps["drain_slope_proxy"] = tps_catch["drain_slope_proxy"].to_numpy()
+
     river_bottleneck = detect_bottleneck_candidates(
         rivers,
         has_dem=has_dem,
@@ -71,6 +123,13 @@ def run_spatial(in_dir, config_path=DEFAULT_CONFIG) -> dict:
 
     households_spatial.to_parquet(in_dir / "households_spatial.parquet")
     river_bottleneck.to_parquet(in_dir / "river_bottleneck.parquet")
+    if len(tps):
+        tps.to_parquet(in_dir / "tps.parquet")
+
+    drain_source_summary = {"osm": 0, "proxy": 0}
+    if "drain_source" in households_spatial.columns and len(households_spatial):
+        counts = households_spatial["drain_source"].astype(str).value_counts().to_dict()
+        drain_source_summary = {str(k): int(v) for k, v in counts.items()}
 
     isolated_tps = int(tps["isolated"].sum()) if len(tps) and "isolated" in tps.columns else 0
     max_tps_snap_m = None
@@ -109,6 +168,7 @@ def run_spatial(in_dir, config_path=DEFAULT_CONFIG) -> dict:
         "river_segments": int(len(river_bottleneck)),
         "bottleneck_candidates": bottleneck_candidates,
         "bottleneck_enabled": bool(has_dem),
+        "drain_source_summary": drain_source_summary,
         "duration_s": round(duration_s, 4),
         "counts": {
             "households_before_clustering": int(len(households)),

@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
-import shutil
-from datetime import datetime, timezone
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
+
+from .data_pipeline.schema import ZONE_TYPES as SCHEMA_ZONE_TYPES
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGIONS_ROOT = PROJECT_ROOT / "data" / "regions"
@@ -42,6 +46,40 @@ def _read_json(path: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def read_zone_type(aoi_path, default: str = "dense") -> str:
+    """Baca & validasi ``zone_type`` dari GeoJSON AOI; fallback + warning."""
+    path = Path(aoi_path)
+    if path.is_dir():
+        path = path / "aoi_utm.geojson"
+    if not path.is_file():
+        logger.warning(
+            "File AOI tidak ditemukan di %s; fallback zone_type='%s'.", path, default
+        )
+        return default
+    try:
+        gdf = gpd.read_file(path)
+    except Exception as exc:
+        logger.warning(
+            "Gagal membaca AOI %s (%s); fallback zone_type='%s'.", path, exc, default
+        )
+        return default
+    if gdf.empty or "zone_type" not in gdf.columns:
+        logger.warning(
+            "Kolom 'zone_type' absen di %s; fallback zone_type='%s'.", path, default
+        )
+        return default
+    val = str(gdf["zone_type"].iloc[0]).strip().lower()
+    if val not in SCHEMA_ZONE_TYPES:
+        logger.warning(
+            "Nilai zone_type='%s' tidak valid (valid: %s); fallback '%s'.",
+            val,
+            sorted(SCHEMA_ZONE_TYPES),
+            default,
+        )
+        return default
+    return val
 
 
 def _first_text(values) -> str | None:
@@ -88,7 +126,8 @@ def _aoi_attributes(in_dir: Path) -> tuple[str | None, str | None]:
         return None, None
     try:
         aoi = gpd.read_file(aoi_utm, columns=None)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal membaca atribut AOI %s: %s", aoi_utm, exc)
         return None, None
     if aoi.empty:
         return None, None
@@ -180,10 +219,6 @@ def read_region_metadata(in_dir) -> dict:
     }
 
 
-def region_display_name(in_dir) -> str:
-    return read_region_metadata(in_dir)["display_name"]
-
-
 def read_region_scale(in_dir) -> dict:
     """Hitung skala wilayah (rumah terwakili & populasi) dari households_spatial."""
     in_dir = Path(in_dir)
@@ -203,18 +238,18 @@ def read_region_scale(in_dir) -> dict:
                 agents = int(len(df))
                 if "weight" in df.columns:
                     w = pd.to_numeric(df["weight"], errors="coerce").to_numpy(dtype=float)
-                    finite = w[pd.notna(w) & pd.isfinite(w)]
+                    finite = w[np.isfinite(w)]
                     if len(finite):
                         households = float(finite.sum())
                 if "est_occupants" in df.columns:
                     occ = pd.to_numeric(
                         df["est_occupants"], errors="coerce"
                     ).to_numpy(dtype=float)
-                    finite = occ[pd.notna(occ) & pd.isfinite(occ)]
+                    finite = occ[np.isfinite(occ)]
                     if len(finite):
                         population = float(finite.sum())
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Gagal membaca skala wilayah dari %s: %s", path, exc)
     if households is None:
         households = float(meta["households"]) if meta.get("households") else None
     if agents is None:
@@ -232,7 +267,8 @@ def _read_aoi_bytes(aoi_bytes: bytes) -> gpd.GeoDataFrame:
         raise ValueError("AOI kosong")
     try:
         aoi = gpd.read_file(io.BytesIO(aoi_bytes))
-    except Exception:
+    except Exception as exc_first:
+        logger.debug("AOI bytes gagal dibaca langsung, mencoba decode UTF-8: %s", exc_first)
         try:
             aoi = gpd.read_file(io.StringIO(aoi_bytes.decode("utf-8")))
         except Exception as exc:
@@ -335,24 +371,6 @@ def select_aoi_frame(
     return valid[mask].copy()
 
 
-def filter_aoi_geojson(
-    aoi_bytes: bytes,
-    selected_region: str | None = None,
-    selected_index: int | None = None,
-    region_column: str | None = None,
-) -> bytes:
-    aoi = _read_aoi_bytes(aoi_bytes)
-    filtered = select_aoi_frame(
-        aoi,
-        selected_region=selected_region,
-        selected_index=selected_index,
-        region_column=region_column,
-    )
-    if filtered.empty:
-        raise ValueError("Filter wilayah menghasilkan AOI kosong")
-    return filtered.to_json().encode("utf-8")
-
-
 def split_aoi_by_region(
     aoi_bytes: bytes, region_column: str | None = None
 ) -> list[dict]:
@@ -404,7 +422,8 @@ def count_tps_in_aoi(aoi: gpd.GeoDataFrame, tps: gpd.GeoDataFrame | None) -> int
         geom = aoi_wgs.geometry.union_all()
         tps_wgs = tps_wgs[tps_wgs.geometry.notna() & ~tps_wgs.geometry.is_empty]
         return int(tps_wgs.geometry.intersects(geom).sum())
-    except Exception:
+    except Exception as exc:
+        logger.debug("Gagal menghitung TPS di dalam AOI: %s", exc)
         return 0
 
 
@@ -430,86 +449,3 @@ def validate_tps_availability(
             "Unggah tps_points.geojson yang mencakup wilayah ini atau perluas AOI."
         )
     return {"available": True, "tps_in_aoi": inside, "allowed_empty": False}
-
-
-# --------------------------------------------------------------- persistensi
-def _protected_paths() -> list[Path]:
-    data_root = PROJECT_ROOT / "data"
-    return [
-        data_root / "processed",
-        data_root / "processed_pilot_dense",
-        data_root / "processed_pilot_residential",
-        data_root / "processed_tanpa_dem",
-        data_root / "raw",
-    ]
-
-
-def persist_region_result(
-    out_dir,
-    region_name: str,
-    zone_type: str,
-    regions_root=None,
-    metadata: dict | None = None,
-    overwrite: bool = False,
-    ignore_names=("osm_cache", "exports"),
-) -> Path:
-    """Salin hasil pipeline wilayah baru ke folder permanen ``data/regions/<slug>``."""
-    name = str(region_name or "").strip()
-    if not name:
-        raise ValueError("region_name wajib diisi")
-    zone = str(zone_type or "").strip().lower()
-    if zone not in ZONE_TYPES:
-        raise ValueError(f"zone_type tidak dikenal: {zone_type!r}")
-    source = Path(out_dir)
-    if not source.is_dir():
-        raise ValueError(f"Folder hasil tidak ditemukan: {source}")
-    has_artifact = any(
-        (source / name_).exists()
-        for name_ in ("aoi_utm.geojson", "run_metadata.json", "sim_summary.json", "mc_summary.csv")
-    )
-    if not has_artifact:
-        raise ValueError("Folder hasil tidak berisi artefak pipeline yang valid")
-
-    root = Path(regions_root) if regions_root is not None else DEFAULT_REGIONS_ROOT
-    resolved_root = root.resolve()
-    resolved_source = source.resolve()
-    if resolved_source == resolved_root or resolved_root in resolved_source.parents:
-        raise ValueError("out_dir tidak boleh berada di dalam regions_root")
-    for protected in _protected_paths():
-        protected_res = protected.resolve()
-        if resolved_root == protected_res or protected_res in resolved_root.parents:
-            raise ValueError(
-                f"regions_root tidak boleh berada di folder output terlindungi: {protected_res}"
-            )
-
-    root.mkdir(parents=True, exist_ok=True)
-    slug = slugify_region_name(name)
-    target = root / slug
-    if target.exists():
-        if overwrite:
-            shutil.rmtree(target)
-        else:
-            suffix = 2
-            while (root / f"{slug}_{suffix}").exists():
-                suffix += 1
-            target = root / f"{slug}_{suffix}"
-
-    shutil.copytree(
-        source,
-        target,
-        ignore=shutil.ignore_patterns(*ignore_names),
-        dirs_exist_ok=True,
-    )
-    region_meta = {
-        "region_name": name,
-        "region_slug": target.name,
-        "zone_type": zone,
-        "persisted_at": datetime.now(timezone.utc).isoformat(),
-        "source_out_dir": str(source),
-    }
-    if isinstance(metadata, dict):
-        region_meta.update(metadata)
-    (target / "region_metadata.json").write_text(
-        json.dumps(region_meta, indent=2, default=str), encoding="utf-8"
-    )
-    return target

@@ -18,6 +18,7 @@ from .osm_fetcher import (
     DEFAULT_OCCUPANTS,
     configure_osm_cache,
     fetch_buildings,
+    fetch_drains,
     fetch_rivers,
     load_aoi,
     load_or_fetch,
@@ -111,11 +112,25 @@ def run_pipeline(
         logger.info("TPS di luar AOI dibuang: %d -> %d", n_tps, len(tps_utm))
     tps = snap_points_to_graph(tps_utm, G, max_snap, id_col="tps_id")
 
-    # 7. Simpan
+    # 7. Drainase (opsional, PRD v2.3): waterway=drain|ditch; boleh kosong.
+    drains = load_or_fetch("drains", raw_dir, aoi, fetch_drains)
+    drains_utm = to_local_utm(drains, utm)
+    if len(drains_utm):
+        drains_utm = drains_utm.copy()
+        drains_utm["geometry"] = drains_utm.geometry.intersection(aoi_geom)
+        drains_utm = drains_utm[~drains_utm.geometry.is_empty & drains_utm.geometry.notna()]
+    logger.info(
+        "Drainase OSM: %d fitur%s",
+        len(drains_utm),
+        " (fallback proxy saat kosong)" if not len(drains_utm) else "",
+    )
+
+    # 8. Simpan
     ox.io.save_graphml(G, out_dir / "road_network.graphml")
     households.to_parquet(out_dir / "households.parquet")
     river_segments.to_parquet(out_dir / "river.parquet")
     tps.to_parquet(out_dir / "tps.parquet")
+    drains_utm.to_parquet(out_dir / "drains.parquet")
     (out_dir / "aoi_utm.geojson").write_text(aoi_utm.to_json(), encoding="utf-8")
 
     meta = {
@@ -132,6 +147,7 @@ def run_pipeline(
             "river_segments": len(river_segments),
             "tps": len(tps),
             "isolated_tps": int(tps["isolated"].sum()) if len(tps) else 0,
+            "drains": len(drains_utm),
         },
         "params": params,
     }

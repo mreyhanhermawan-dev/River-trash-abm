@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import copy
-import math
+import logging
 import time
 
 import geopandas as gpd
@@ -12,7 +12,15 @@ from joblib import Parallel, delayed
 
 from ..simulation.model import WasteSimulationModel
 from ..simulation.scenarios import _ensure_recommended_frame
+from ..utils import safe_stats as _safe_stats
 from .analysis import build_convergence_frame, build_paired_differences_frame
+
+logger = logging.getLogger(__name__)
+
+# Backend eksekusi Monte Carlo yang valid. "threads" sengaja dihapus: simulasi
+# Mesa berbasis Python bersifat CPU-bound sehingga thread hanya menambah
+# kontensi GIL; paralelisme sejati memakai multi-proses "loky".
+VALID_BACKENDS = ("sequential", "loky")
 
 SUMMARY_METRICS = [
     "total_waste_to_river_kg",
@@ -20,6 +28,23 @@ SUMMARY_METRICS = [
     "river_disposal_share",
     "total_overflow_events",
     "mean_p_tps",
+]
+
+# Metrik tambahan v2.3 (PRD v2.3 §7). Hanya diagregasi bila kolomnya ada di
+# runs_df, sehingga jalur legacy v1.5 tidak berubah.
+V23_SUMMARY_METRICS = [
+    "total_direct_river_waste_kg",
+    "total_indirect_washoff_kg",
+    "total_tps_overflow_added_kg",
+    "total_tps_overflow_collected_kg",
+    "total_tps_bin_collected_kg",
+    "total_drain_disposed_kg",
+    "total_burned_waste_kg",
+    "total_trash_rack_captured_kg",
+    "mean_sn_formal",
+    "mean_sn_river",
+    "mean_sn_drain",
+    "max_mass_balance_error_kg",
 ]
 
 RIVER_METRICS = [
@@ -59,21 +84,6 @@ def _run_single(scenario, days: int, seed: int, zone_type: str):
     river.insert(0, "scenario", scenario.name)
     river.insert(1, "seed", int(seed))
     return summary, daily, river
-
-
-def _safe_stats(values) -> tuple[float, float, float, float]:
-    """Return (mean, std, median, ci95) atas nilai finite; NaN bila kosong."""
-    arr = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=float)
-    finite = arr[np.isfinite(arr)]
-    n = len(finite)
-    if n == 0:
-        nan = float("nan")
-        return nan, nan, nan, nan
-    mean = float(np.mean(finite))
-    std = float(np.std(finite, ddof=1)) if n > 1 else 0.0
-    median = float(np.median(finite))
-    ci95 = float(1.96 * std / math.sqrt(n))
-    return mean, std, median, ci95
 
 
 def _safe_mean_std(values) -> tuple[float, float]:
@@ -171,6 +181,17 @@ def _aggregate_summary(
             row[f"{metric}_std"] = std
             row[f"{metric}_median"] = median
             row[f"{metric}_ci95"] = ci95
+        for metric in V23_SUMMARY_METRICS:
+            if metric not in runs_df.columns:
+                continue
+            if len(sub) > 0:
+                mean, std, median, ci95 = _safe_stats(sub[metric])
+            else:
+                mean = std = median = ci95 = float("nan")
+            row[f"{metric}_mean"] = mean
+            row[f"{metric}_std"] = std
+            row[f"{metric}_median"] = median
+            row[f"{metric}_ci95"] = ci95
 
         # Reduksi (%) sampah ke sungai relatif terhadap S0, paired per seed.
         if name == baseline_key:
@@ -221,7 +242,8 @@ def _aggregate_river(rivers: list[pd.DataFrame]) -> gpd.GeoDataFrame:
     crs = getattr(first, "crs", None)
     try:
         geom_name = first.geometry.name
-    except Exception:
+    except Exception as exc:
+        logger.debug("Nama kolom geometri sungai tidak ditemukan: %s", exc)
         geom_name = "geometry" if "geometry" in first.columns else None
 
     frames = []
@@ -319,13 +341,15 @@ def run_monte_carlo(
     n_runs: int = 30,
     days: int = 30,
     base_seed: int = 42,
-    backend: str = "threads",
-    n_jobs: int = -1,
+    backend: str = "sequential",
+    n_jobs: int = 1,
 ) -> dict:
     """Jalankan Monte Carlo paired seeds untuk semua skenario & agregasi hasil."""
-    if backend not in {"threads", "loky", "sequential"}:
+    if backend not in VALID_BACKENDS:
         raise ValueError(
-            f"backend tidak dikenal: {backend!r} (pilih threads/loky/sequential)"
+            f"Backend '{backend}' tidak didukung. Gunakan salah satu dari "
+            f"{VALID_BACKENDS} (backend 'threads' dihapus karena kontensi GIL "
+            "Python)."
         )
     if not isinstance(scenarios, dict) or not scenarios:
         raise ValueError("scenarios harus dict berisi minimal satu ScenarioSpec")
@@ -344,14 +368,14 @@ def run_monte_carlo(
     ]
 
     t0 = time.perf_counter()
-    if backend == "sequential":
+    if backend == "sequential" or n_jobs == 1:
+        effective_backend = "sequential"
+        effective_n_jobs = 1
         results = [_run_single(*task) for task in tasks]
-    elif backend == "threads":
-        results = Parallel(n_jobs=n_jobs, prefer="threads")(
-            delayed(_run_single)(*task) for task in tasks
-        )
-    else:  # loky
-        results = Parallel(n_jobs=n_jobs, backend="loky")(
+    else:
+        effective_backend = "loky"
+        effective_n_jobs = n_jobs
+        results = Parallel(n_jobs=effective_n_jobs, backend="loky")(
             delayed(_run_single)(*task) for task in tasks
         )
     duration_s = time.perf_counter() - t0
@@ -386,7 +410,8 @@ def run_monte_carlo(
         "convergence_frame": convergence_frame,
         "paired_diffs_frame": paired_diffs_frame,
         "duration_s": round(float(duration_s), 4),
-        "backend": backend,
+        "backend": effective_backend,
+        "n_jobs": int(effective_n_jobs),
         "n_runs": n_runs,
         "days": days,
         "base_seed": base_seed,

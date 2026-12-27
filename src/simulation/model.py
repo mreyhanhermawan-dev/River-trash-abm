@@ -10,17 +10,12 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
-from .agents import HouseholdAgent, SanitationAgent, TPSAgent, _as_float, _clean_id
+from ..utils import as_float as _as_float
+from .agents import HouseholdAgent, SanitationAgent, TPSAgent, _clean_id
 from .telemetry import (
-    EVENT_COLUMNS,
-    RAW_EVENT_COLUMNS,
-    RIVER_DAILY_COLUMNS,
-    TPS_DAILY_COLUMNS,
-    add_lonlat_columns,
     build_events_frame,
     build_river_daily_frame,
     build_tps_daily_frame,
-    ensure_events_coords,
 )
 
 logger = logging.getLogger(__name__)
@@ -31,6 +26,22 @@ def _as_int(value, default: int) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return int(default)
+
+
+def resolve_model_version(params: dict | None) -> str:
+    """Deteksi versi perilaku model (PRD v2.3, keputusan #1).
+
+    - Jika `model_version` eksplisit di params, pakai itu.
+    - Jika ada blok `nested_softmax` tanpa `model_version`, anggap "v2.3".
+    - Selain itu: "v1.5" (jalur legacy, backward-compatible).
+    """
+    if not isinstance(params, dict):
+        return "v1.5"
+    if "model_version" in params:
+        return str(params["model_version"])
+    if "nested_softmax" in params:
+        return "v2.3"
+    return "v1.5"
 
 
 class WasteSimulationModel(mesa.Model):
@@ -52,16 +63,19 @@ class WasteSimulationModel(mesa.Model):
         self.seed = seed
         self.params = params if isinstance(params, dict) else {}
         self.zone_type = str(zone_type) if zone_type else "dense"
+        self.model_version = resolve_model_version(self.params)
         self.day = 0
         self.telemetry_enabled = bool(telemetry)
         self._telemetry_events: list[dict] = []
         self._tps_daily_rows: list[dict] = []
         self._river_daily_rows: list[dict] = []
         self._event_seq = 0
+        self._initial_waste_total = 0.0
 
         self._load_params()
         if burn_in_days is not None:
             self.burn_in_days = max(0, _as_int(burn_in_days, 0))
+        self._prepare_rain_schedule()
 
         self._reset_daily_metrics()
         self._in_burn_in = False
@@ -103,10 +117,32 @@ class WasteSimulationModel(mesa.Model):
                 tps_id = str(row.get("tps_id"))
                 if not tps_id or tps_id.lower() == "nan":
                     continue
+                if "kapasitas_terbaca" in tps_sorted.columns and not bool(
+                    row.get("kapasitas_terbaca", True)
+                ):
+                    logger.warning(
+                        "Kapasitas TPS %s tidak terbaca (kapasitas_asli=%r); "
+                        "menggunakan default %.0f kg",
+                        tps_id,
+                        row.get("kapasitas_asli"),
+                        self.default_tps_capacity_kg,
+                    )
                 capacity = row.get("capacity_kg", self.default_tps_capacity_kg)
                 interval = row.get("pickup_interval", self.default_pickup_interval_days)
                 tps_pos = self._geometry_point(row.get("geometry"))
-                agent = TPSAgent(self, tps_id, capacity, interval, pos=tps_pos)
+                overflow_target = None
+                if "overflow_target_river_segment_id" in row:
+                    overflow_target = row.get("overflow_target_river_segment_id")
+                elif "drain_target_river_segment_id" in row:
+                    overflow_target = row.get("drain_target_river_segment_id")
+                agent = TPSAgent(
+                    self,
+                    tps_id,
+                    capacity,
+                    interval,
+                    pos=tps_pos,
+                    overflow_target_river_segment_id=overflow_target,
+                )
                 self.tps_agents.append(agent)
                 self.tps_agents_by_id[tps_id] = agent
 
@@ -125,7 +161,24 @@ class WasteSimulationModel(mesa.Model):
             self._household_coords = coords
             neighbor_lists = self._build_neighbor_lists(coords)
             records = hh.to_dict("records")
+            d2d_rng = (
+                np.random.default_rng(int(self.seed) + 10_000)
+                if self.model_version == "v2.3"
+                else None
+            )
             for idx, row in enumerate(records):
+                if self.model_version == "v2.3":
+                    # Sampling gerobak per agen via sub-RNG (tidak mengganggu RNG utama).
+                    if "has_door_to_door" not in row or pd.isna(
+                        row.get("has_door_to_door")
+                    ):
+                        row["has_door_to_door"] = bool(
+                            d2d_rng.random() < self.door_to_door_coverage
+                        )
+                    if "allow_burning" not in row or pd.isna(
+                        row.get("allow_burning")
+                    ):
+                        row["allow_burning"] = bool(self.allow_burning_default)
                 agent = HouseholdAgent(
                     self,
                     row,
@@ -133,25 +186,76 @@ class WasteSimulationModel(mesa.Model):
                 )
                 self.household_agents.append(agent)
             self._build_neighbor_cache()
+            self._initial_waste_total = float(
+                sum(float(agent.current_waste_kg) for agent in self.household_agents)
+            )
+
+        self._build_nearby_tps_cache()
+        self._initialize_v23_ledger()
+        self._sn_means_cache: dict[str, float] | None = None
+        if self.model_version == "v2.3":
+            self._refresh_sn_means_cache()
 
         # --- DataCollector metrik harian ---
         self.datacollector = self._make_datacollector()
 
     def _make_datacollector(self) -> mesa.DataCollector:
-        return mesa.DataCollector(
-            model_reporters={
-                "day": lambda m: int(m.day),
-                "waste_to_tps_kg": lambda m: float(m.daily_waste_to_tps_kg),
-                "waste_to_river_kg": lambda m: float(m.daily_waste_to_river_kg),
-                "overflow_events": lambda m: float(m.daily_overflow_events),
-                "overflow_waste_kg": lambda m: float(m.daily_overflow_waste_kg),
-                "mean_p_tps": lambda m: m._mean_p_tps(),
-                "river_disposal_share": lambda m: m._daily_river_disposal_share(),
-                "tps_utilization_mean": lambda m: m.tps_utilization_mean(),
-                "tps_disposals": lambda m: float(m.daily_tps_disposals),
-                "river_disposals": lambda m: float(m.daily_river_disposals),
-            }
-        )
+        reporters = {
+            "day": lambda m: int(m.day),
+            "waste_to_tps_kg": lambda m: float(m.daily_waste_to_tps_kg),
+            "waste_to_river_kg": lambda m: float(m.daily_waste_to_river_kg),
+            "overflow_events": lambda m: float(m.daily_overflow_events),
+            "overflow_waste_kg": lambda m: float(m.daily_overflow_waste_kg),
+            "mean_p_tps": lambda m: m._mean_p_tps(),
+            "river_disposal_share": lambda m: m._daily_river_disposal_share(),
+            "tps_utilization_mean": lambda m: m.tps_utilization_mean(),
+            "tps_disposals": lambda m: float(m.daily_tps_disposals),
+            "river_disposals": lambda m: float(m.daily_river_disposals),
+        }
+        if self.model_version == "v2.3":
+            reporters.update(
+                {
+                    "direct_river_waste_kg": lambda m: float(
+                        m.daily_direct_river_waste_kg
+                    ),
+                    "indirect_washoff_kg": lambda m: float(
+                        m.daily_indirect_washoff_kg
+                    ),
+                    "river_waste_total_kg": lambda m: float(
+                        m.daily_direct_river_waste_kg
+                        + m.daily_indirect_washoff_kg
+                    ),
+                    "waste_to_tps_official_kg": lambda m: float(
+                        m.daily_waste_to_tps_kg
+                    ),
+                    "tps_overflow_added_kg": lambda m: float(
+                        m.daily_tps_overflow_added_kg
+                    ),
+                    "tps_overflow_pile_kg": lambda m: float(
+                        sum(t.tps_overflow_pile_kg for t in m.tps_agents)
+                    ),
+                    "tps_overflow_collected_kg": lambda m: float(
+                        m.daily_tps_overflow_collected_kg
+                    ),
+                    "drain_disposed_kg": lambda m: float(
+                        m.daily_drain_disposed_kg
+                    ),
+                    "trapped_drain_stock_kg": lambda m: float(
+                        sum(a.drain_stock_kg for a in m.household_agents)
+                    ),
+                    "trash_rack_captured_kg": lambda m: float(
+                        m.daily_trash_rack_captured_kg
+                    ),
+                    "burned_waste_kg": lambda m: float(m.daily_burned_waste_kg),
+                    "rain_intensity": lambda m: float(m.rain_intensity_today),
+                    "mean_p_formal": lambda m: m._mean_p_formal(),
+                    "mean_sn": lambda m: m._mean_sn("sn_formal"),
+                    "mean_sn_formal": lambda m: m._mean_sn("sn_formal"),
+                    "mean_sn_river": lambda m: m._mean_sn("sn_river"),
+                    "mean_sn_drain": lambda m: m._mean_sn("sn_drain"),
+                }
+            )
+        return mesa.DataCollector(model_reporters=reporters)
 
     # ------------------------------------------------------------- parameters
     def _section(self, name: str) -> dict:
@@ -224,6 +328,12 @@ class WasteSimulationModel(mesa.Model):
         self.burn_in_days = max(
             0, _as_int(simulation.get("burn_in_days", 0), 0)
         )
+        self.randomize_initial_storage = bool(
+            self.params.get(
+                "randomize_initial_storage",
+                simulation.get("randomize_initial_storage", True),
+            )
+        )
 
         profiles = self._section("attitude_by_zone")
         profile = profiles.get(self.zone_type)
@@ -234,6 +344,324 @@ class WasteSimulationModel(mesa.Model):
         default_mean = 0.45 if self.zone_type == "dense" else 0.65
         self.attitude_mean = _as_float(profile.get("mean", default_mean), default_mean)
         self.attitude_std = max(0.0, _as_float(profile.get("std", 0.15), 0.15))
+
+        # ---------------------------------------------------------- v2.3 params
+        self.drain_access_enabled = bool(
+            self.params.get("drain_access_enabled", True)
+        )
+        ns = self._section("nested_softmax")
+        self.nested_softmax = {
+            "softmax_tau": _as_float(ns.get("softmax_tau", 6.0), 6.0),
+            "delta_sungai": _as_float(ns.get("delta_sungai", -0.05), -0.05),
+            "delta_selokan": _as_float(ns.get("delta_selokan", -0.25), -0.25),
+            "delta_bakar": _as_float(ns.get("delta_bakar", -0.25), -0.25),
+            "d_max_river_m": _as_float(ns.get("d_max_river_m", 200.0), 200.0),
+            "lambda_tps_m": _as_float(ns.get("lambda_tps_m", 250.0), 250.0),
+            "lambda_river_m": _as_float(ns.get("lambda_river_m", 100.0), 100.0),
+            "lambda_drain_m": _as_float(ns.get("lambda_drain_m", 50.0), 50.0),
+        }
+        self.lambda_tps_m = self.nested_softmax["lambda_tps_m"]
+        self.d_max_river_m = self.nested_softmax["d_max_river_m"]
+
+        drainage = self._section("drainage")
+        self.proxy_drain_road_m = _as_float(
+            self.params.get(
+                "proxy_drain_road_m", drainage.get("proxy_drain_road_m", 10.0)
+            ),
+            10.0,
+        )
+        self.local_dirty_ref_kg = max(
+            1e-9,
+            _as_float(
+                self.params.get(
+                    "local_dirty_ref_kg", drainage.get("local_dirty_ref_kg", 50.0)
+                ),
+                50.0,
+            ),
+        )
+        self.dirty_env_alpha = _as_float(
+            self.params.get(
+                "dirty_env_alpha",
+                drainage.get(
+                    "dirty_env_alpha", decision.get("dirty_river_alpha", 0.2)
+                ),
+            ),
+            decision.get("dirty_river_alpha", 0.2),
+        )
+        self.dirty_ref_kg_per_segment = max(
+            1e-9,
+            _as_float(
+                self.params.get(
+                    "dirty_ref_kg_per_segment",
+                    drainage.get(
+                        "dirty_ref_kg_per_segment",
+                        river_cfg.get("dirty_ref_kg_per_segment", 100.0),
+                    ),
+                ),
+                river_cfg.get("dirty_ref_kg_per_segment", 100.0),
+            ),
+        )
+
+        rain_cfg = self._section("rain")
+        self.rain_mode = str(
+            self.params.get("rain_mode", rain_cfg.get("mode", "off")) or "off"
+        ).strip().lower()
+        self.rain_probability_per_day = max(
+            0.0,
+            min(
+                1.0,
+                _as_float(
+                    self.params.get(
+                        "rain_probability_per_day",
+                        rain_cfg.get("probability_per_day", 0.25),
+                    ),
+                    0.25,
+                ),
+            ),
+        )
+        self.rain_intensity_min = max(
+            0.0,
+            _as_float(
+                self.params.get(
+                    "rain_intensity_min", rain_cfg.get("intensity_min", 0.3)
+                ),
+                0.3,
+            ),
+        )
+        self.rain_intensity_max = max(
+            self.rain_intensity_min,
+            _as_float(
+                self.params.get(
+                    "rain_intensity_max", rain_cfg.get("intensity_max", 1.0)
+                ),
+                1.0,
+            ),
+        )
+        self.rain_default_intensity = max(
+            0.0,
+            _as_float(
+                self.params.get(
+                    "rain_default_intensity", rain_cfg.get("default_intensity", 0.0)
+                ),
+                0.0,
+            ),
+        )
+        self.washoff_base_rate = max(
+            0.0,
+            _as_float(
+                self.params.get(
+                    "washoff_base_rate", rain_cfg.get("washoff_base_rate", 0.40)
+                ),
+                0.40,
+            ),
+        )
+        self.washoff_slope_gain = max(
+            0.0,
+            _as_float(
+                self.params.get(
+                    "washoff_slope_gain", rain_cfg.get("washoff_slope_gain", 5.0)
+                ),
+                5.0,
+            ),
+        )
+        self.overflow_washoff_rate = max(
+            0.0,
+            _as_float(
+                self.params.get(
+                    "overflow_washoff_rate", rain_cfg.get("overflow_washoff_rate", 0.25)
+                ),
+                0.25,
+            ),
+        )
+        self.overflow_cleanup_ratio = max(
+            0.0,
+            min(
+                1.0,
+                _as_float(
+                    self.params.get(
+                        "overflow_cleanup_ratio",
+                        rain_cfg.get("overflow_cleanup_ratio", 1.0),
+                    ),
+                    1.0,
+                ),
+            ),
+        )
+        self.trash_rack_efficiency = max(
+            0.0,
+            min(
+                1.0,
+                _as_float(
+                    self.params.get(
+                        "trash_rack_efficiency",
+                        rain_cfg.get("trash_rack_efficiency", 0.0),
+                    ),
+                    0.0,
+                ),
+            ),
+        )
+
+        river_visual = self._section("river_visual")
+        self.river_visual_flush_rate = max(
+            0.0,
+            min(
+                1.0,
+                _as_float(
+                    self.params.get(
+                        "river_visual_flush_rate",
+                        river_visual.get("flush_rate", 0.15),
+                    ),
+                    0.15,
+                ),
+            ),
+        )
+        drainage_cleanup = self._section("drainage_cleanup")
+        self.drain_cleanup_rate = max(
+            0.0,
+            min(
+                1.0,
+                _as_float(
+                    self.params.get(
+                        "drain_cleanup_rate", drainage_cleanup.get("rate", 0.0)
+                    ),
+                    0.0,
+                ),
+            ),
+        )
+
+        zone_profiles = self._section("zone_profiles")
+        zprofile = zone_profiles.get(self.zone_type, {})
+        if not isinstance(zprofile, dict):
+            zprofile = {}
+        self.door_to_door_coverage = max(
+            0.0,
+            min(
+                1.0,
+                _as_float(
+                    self.params.get(
+                        "door_to_door_coverage",
+                        zprofile.get("door_to_door_coverage", 0.0),
+                    ),
+                    0.0,
+                ),
+            ),
+        )
+        self.allow_burning_default = bool(zprofile.get("allow_burning", False))
+
+        adaptive = self._section("adaptive_attitude")
+        self.adaptive_attitude_enabled = bool(adaptive.get("enabled", False))
+        self.eta_att = max(0.0, _as_float(adaptive.get("eta_att", 0.02), 0.02))
+
+    # ------------------------------------------------------------- v2.3 init
+    def _prepare_rain_schedule(self) -> None:
+        """Bangkitkan jadwal hujan harian via sub-RNG ``seed + 20_000``."""
+        n_days = 10000
+        schedule = np.zeros(n_days, dtype=float)
+        if self.model_version == "v2.3":
+            if self.rain_mode == "constant":
+                schedule[:] = float(self.rain_default_intensity)
+            elif self.rain_mode == "stochastic":
+                rng = np.random.default_rng(int(self.seed) + 20_000)
+                wet = rng.random(n_days) < self.rain_probability_per_day
+                intensities = rng.uniform(
+                    self.rain_intensity_min, self.rain_intensity_max, n_days
+                )
+                schedule = np.where(wet, intensities, 0.0)
+        schedule[0] = 0.0
+        self.rain_schedule = schedule
+
+    def rain_intensity_for_day(self, day: int) -> float:
+        if self.model_version != "v2.3":
+            return 0.0
+        try:
+            idx = int(day)
+        except (TypeError, ValueError):
+            return 0.0
+        if 0 <= idx < len(self.rain_schedule):
+            return float(self.rain_schedule[idx])
+        return 0.0
+
+    def _build_nearby_tps_cache(self) -> None:
+        """Pre-cache TPS dalam radius Euclidean <= neighbor_radius_m per agen."""
+        radius = float(getattr(self, "neighbor_radius_m", 40.0))
+        cache: list[tuple[TPSAgent, ...]] = []
+        for agent in getattr(self, "household_agents", []):
+            nearby: list[TPSAgent] = []
+            apos = getattr(agent, "pos", None)
+            for tps in getattr(self, "tps_agents", []):
+                tpos = getattr(tps, "pos", None)
+                if apos is None or tpos is None:
+                    continue
+                try:
+                    dist = math.hypot(
+                        float(apos[0]) - float(tpos[0]),
+                        float(apos[1]) - float(tpos[1]),
+                    )
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if math.isfinite(dist) and dist <= radius:
+                    nearby.append(tps)
+            cache.append(tuple(nearby))
+        self._nearby_tps_cache = cache
+        self._household_index = {
+            id(agent): idx for idx, agent in enumerate(getattr(self, "household_agents", []))
+        }
+
+    def _initialize_v23_ledger(self) -> None:
+        households = getattr(self, "household_agents", [])
+        tps_agents = getattr(self, "tps_agents", [])
+        self._initial_home_storage_kg = float(
+            sum(float(a.current_waste_kg) for a in households)
+        )
+        self._initial_tps_bin_kg = float(
+            sum(float(t.current_load_kg) for t in tps_agents)
+        )
+        self._initial_tps_overflow_pile_kg = float(
+            sum(float(t.tps_overflow_pile_kg) for t in tps_agents)
+        )
+        self._initial_drain_stock_kg = float(
+            sum(float(a.drain_stock_kg) for a in households)
+        )
+        self._initial_waste_total = self._initial_home_storage_kg
+        self._gen_cum = 0.0
+        self._tps_collected_cum = 0.0
+        self._overflow_collected_cum = 0.0
+        self._direct_river_cum = 0.0
+        self._indirect_washoff_cum = 0.0
+        self._trash_rack_captured_cum = 0.0
+        self._burned_cum = 0.0
+        self._drain_cleaned_cum = 0.0
+        self._tps_overflow_added_cum = 0.0
+        self.river_visual_load_kg = {
+            str(sid): 0.0 for sid in getattr(self, "river_segment_ids", [])
+        }
+        self.mass_balance_error_daily: dict[int, float] = {}
+        self.last_mass_balance_error: float = 0.0
+
+    def mass_balance_error(self) -> float:
+        """Selisih (LHS - RHS) neraca massa kumulatif PRD v2.3 §6.6."""
+        households = getattr(self, "household_agents", [])
+        tps_agents = getattr(self, "tps_agents", [])
+        lhs = (
+            float(getattr(self, "_initial_home_storage_kg", 0.0))
+            + float(getattr(self, "_initial_tps_bin_kg", 0.0))
+            + float(getattr(self, "_initial_tps_overflow_pile_kg", 0.0))
+            + float(getattr(self, "_initial_drain_stock_kg", 0.0))
+            + float(getattr(self, "_gen_cum", 0.0))
+        )
+        rhs = (
+            float(getattr(self, "_tps_collected_cum", 0.0))
+            + float(sum(float(t.current_load_kg) for t in tps_agents))
+            + float(getattr(self, "_overflow_collected_cum", 0.0))
+            + float(sum(float(t.tps_overflow_pile_kg) for t in tps_agents))
+            + float(getattr(self, "_direct_river_cum", 0.0))
+            + float(getattr(self, "_indirect_washoff_cum", 0.0))
+            + float(getattr(self, "_trash_rack_captured_cum", 0.0))
+            + float(getattr(self, "_drain_cleaned_cum", 0.0))
+            + float(getattr(self, "_burned_cum", 0.0))
+            + float(sum(float(a.current_waste_kg) for a in households))
+            + float(sum(float(a.drain_stock_kg) for a in households))
+        )
+        return float(lhs - rhs)
 
     # ----------------------------------------------------------- river helper
     def _geometry_point(self, geom) -> tuple[float, float] | None:
@@ -252,7 +680,8 @@ class WasteSimulationModel(mesa.Model):
             x, y = float(point.x), float(point.y)
             if math.isfinite(x) and math.isfinite(y):
                 return (x, y)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Geometri sungai tidak bisa diambil titiknya: %s", exc)
             return None
         return None
 
@@ -330,7 +759,31 @@ class WasteSimulationModel(mesa.Model):
         self.daily_overflow_waste_kg = 0.0
         self.daily_p_tps_sum = 0.0
         self.daily_p_tps_count = 0
+        self.daily_p_tps_weight_sum = 0.0
+        self.daily_p_tps_weight_total = 0.0
+        # --- metrik harian v2.3 ---
+        self.daily_direct_river_waste_kg = 0.0
+        self.daily_indirect_washoff_kg = 0.0
+        self.daily_tps_overflow_added_kg = 0.0
+        self.daily_tps_overflow_collected_kg = 0.0
+        self.daily_tps_bin_collected_kg = 0.0
+        self.daily_drain_disposed_kg = 0.0
+        self.daily_burned_waste_kg = 0.0
+        self.daily_trash_rack_captured_kg = 0.0
+        self.daily_generated_kg = 0.0
+        self.daily_drain_cleaned_kg = 0.0
+        self.rain_intensity_today = 0.0
+        self._daily_tps_overflow_collected_by_tps: dict[str, float] = {}
         self.daily_river_local_kg = {
+            str(sid): 0.0 for sid in getattr(self, "river_segment_ids", [])
+        }
+        self.daily_direct_river_local_kg = {
+            str(sid): 0.0 for sid in getattr(self, "river_segment_ids", [])
+        }
+        self.daily_indirect_river_local_kg = {
+            str(sid): 0.0 for sid in getattr(self, "river_segment_ids", [])
+        }
+        self.daily_river_inflow_kg = {
             str(sid): 0.0 for sid in getattr(self, "river_segment_ids", [])
         }
         for tps in getattr(self, "tps_agents", ()):
@@ -343,9 +796,31 @@ class WasteSimulationModel(mesa.Model):
             return None
         return self.tps_agents_by_id.get(str(tps_id))
 
-    def record_p_tps(self, probability: float) -> None:
+    def record_p_tps(self, probability: float, weight: float = 1.0) -> None:
         self.daily_p_tps_sum += float(probability)
         self.daily_p_tps_count += 1
+        w = float(weight) if weight and weight > 0.0 else 1.0
+        self.daily_p_tps_weight_sum += float(probability) * w
+        self.daily_p_tps_weight_total += w
+
+    def record_generation(self, waste_kg: float) -> None:
+        amount = max(0.0, float(waste_kg))
+        self.daily_generated_kg += amount
+        self._gen_cum += amount
+
+    def record_tps_pickup(
+        self, tps: TPSAgent, bin_collected_kg: float, overflow_collected_kg: float
+    ) -> None:
+        bin_kg = max(0.0, float(bin_collected_kg))
+        overflow_kg = max(0.0, float(overflow_collected_kg))
+        self._tps_collected_cum += bin_kg
+        self._overflow_collected_cum += overflow_kg
+        self.daily_tps_bin_collected_kg += bin_kg
+        self.daily_tps_overflow_collected_kg += overflow_kg
+        tid = str(getattr(tps, "tps_id", ""))
+        self._daily_tps_overflow_collected_by_tps[tid] = (
+            self._daily_tps_overflow_collected_by_tps.get(tid, 0.0) + overflow_kg
+        )
 
     def _emit_event(
         self,
@@ -369,16 +844,16 @@ class WasteSimulationModel(mesa.Model):
                     px, py = float(pos[0]), float(pos[1])
                     if math.isfinite(px) and math.isfinite(py):
                         x, y = px, py
-                except (TypeError, ValueError, IndexError):
-                    pass
+                except (TypeError, ValueError, IndexError) as exc:
+                    logger.debug("Koordinat agen telemetry tidak valid: %s", exc)
         tx = ty = None
         if target_xy is not None:
             try:
                 px, py = float(target_xy[0]), float(target_xy[1])
                 if math.isfinite(px) and math.isfinite(py):
                     tx, ty = px, py
-            except (TypeError, ValueError, IndexError):
-                pass
+            except (TypeError, ValueError, IndexError) as exc:
+                logger.debug("Koordinat target telemetry tidak valid: %s", exc)
         self._event_seq += 1
         self._telemetry_events.append(
             {
@@ -391,6 +866,7 @@ class WasteSimulationModel(mesa.Model):
                 if agent is not None
                 else None,
                 "weight": float(weight),
+                "house_count": float(weight),
                 "action": str(action),
                 "waste_kg": float(waste_kg),
                 "target_type": target_type,
@@ -437,19 +913,29 @@ class WasteSimulationModel(mesa.Model):
         agent=None,
         is_overflow: bool = False,
     ) -> None:
-        self.daily_waste_to_river_kg += float(waste_kg)
+        amount = float(waste_kg)
+        self.daily_waste_to_river_kg += amount
         self.daily_river_disposals += float(weight)
+        if self.model_version == "v2.3":
+            self._direct_river_cum += amount
+            self.daily_direct_river_waste_kg += amount
         seg = _clean_id(segment_id)
         if seg is not None:
-            self.river_waste_local_kg[seg] = self.river_waste_local_kg.get(seg, 0.0) + float(
-                waste_kg
-            )
+            self.river_waste_local_kg[seg] = self.river_waste_local_kg.get(seg, 0.0) + amount
             self.daily_river_local_kg[seg] = self.daily_river_local_kg.get(
                 seg, 0.0
-            ) + float(waste_kg)
+            ) + amount
+            if self.model_version == "v2.3":
+                self.daily_river_inflow_kg[seg] = (
+                    self.daily_river_inflow_kg.get(seg, 0.0) + amount
+                )
+                self.daily_direct_river_local_kg[seg] = (
+                    self.daily_direct_river_local_kg.get(seg, 0.0) + amount
+                )
         target_xy = self.river_segment_centroids.get(seg) if seg is not None else None
+        action = "overflow" if is_overflow else "river"
         self._emit_event(
-            action="overflow" if is_overflow else "river",
+            action=action,
             weight=weight,
             waste_kg=waste_kg,
             agent=agent,
@@ -462,6 +948,71 @@ class WasteSimulationModel(mesa.Model):
     def record_overflow(self, weight: float, waste_kg: float) -> None:
         self.daily_overflow_events += float(weight)
         self.daily_overflow_waste_kg += float(waste_kg)
+
+    def record_tps_overflow(
+        self,
+        weight: float,
+        waste_kg: float,
+        tps: TPSAgent | None = None,
+        agent=None,
+        segment_id: str | None = None,
+    ) -> None:
+        """Catat kelebihan kapasitas TPS sebagai tumpukan overflow (bukan sungai)."""
+        amount = max(0.0, float(waste_kg))
+        self.daily_tps_overflow_added_kg += amount
+        self._tps_overflow_added_cum += amount
+        self.daily_overflow_events += float(weight)
+        self.daily_overflow_waste_kg += amount
+        target_xy = getattr(tps, "pos", None) if tps is not None else None
+        self._emit_event(
+            action="tps_overflow",
+            weight=weight,
+            waste_kg=amount,
+            agent=agent,
+            target_type="tps",
+            target_id=getattr(tps, "tps_id", None),
+            target_xy=target_xy,
+            is_fallback=False,
+        )
+
+    def record_drain_disposal(
+        self,
+        weight: float,
+        waste_kg: float,
+        agent=None,
+        segment_id: str | None = None,
+    ) -> None:
+        amount = max(0.0, float(waste_kg))
+        self.daily_drain_disposed_kg += amount
+        target_id = _clean_id(segment_id)
+        target_xy = (
+            self.river_segment_centroids.get(target_id) if target_id is not None else None
+        )
+        self._emit_event(
+            action="drain",
+            weight=weight,
+            waste_kg=amount,
+            agent=agent,
+            target_type="drain",
+            target_id=target_id,
+            target_xy=target_xy,
+            is_fallback=False,
+        )
+
+    def record_burn_disposal(self, weight: float, waste_kg: float, agent=None) -> None:
+        amount = max(0.0, float(waste_kg))
+        self.daily_burned_waste_kg += amount
+        self._burned_cum += amount
+        self._emit_event(
+            action="burn",
+            weight=weight,
+            waste_kg=amount,
+            agent=agent,
+            target_type="burn",
+            target_id=None,
+            target_xy=None,
+            is_fallback=False,
+        )
 
     def fallback_tps_candidates(self, agent) -> list[TPSAgent]:
         """Kandidat TPS lain diurutkan jarak posisi agent (deterministik)."""
@@ -493,6 +1044,49 @@ class WasteSimulationModel(mesa.Model):
             return 0.0
         return float(self.daily_p_tps_sum / self.daily_p_tps_count)
 
+    def _mean_p_formal(self) -> float:
+        total = float(getattr(self, "daily_p_tps_weight_total", 0.0))
+        if total > 0.0:
+            return float(self.daily_p_tps_weight_sum / total)
+        return self._mean_p_tps()
+
+    def _refresh_sn_means_cache(self) -> None:
+        agents = getattr(self, "household_agents", [])
+        if not agents:
+            self._sn_means_cache = {}
+            return
+        weight_total = 0.0
+        totals = {"sn_formal": 0.0, "sn_river": 0.0, "sn_drain": 0.0, "sn_burn": 0.0}
+        for agent in agents:
+            w = float(getattr(agent, "weight", 1.0) or 1.0)
+            weight_total += w
+            totals["sn_formal"] += float(getattr(agent, "sn_formal", 0.0)) * w
+            totals["sn_river"] += float(getattr(agent, "sn_river", 0.0)) * w
+            totals["sn_drain"] += float(getattr(agent, "sn_drain", 0.0)) * w
+            totals["sn_burn"] += float(getattr(agent, "sn_burn", 0.0)) * w
+        if weight_total <= 0.0:
+            self._sn_means_cache = {key: 0.0 for key in totals}
+            return
+        inv = 1.0 / weight_total
+        self._sn_means_cache = {key: float(val * inv) for key, val in totals.items()}
+
+    def _mean_sn(self, attr: str) -> float:
+        cache = getattr(self, "_sn_means_cache", None)
+        if cache is not None and attr in cache:
+            return cache[attr]
+        agents = getattr(self, "household_agents", [])
+        if not agents:
+            return 0.0
+        weight_total = 0.0
+        value_sum = 0.0
+        for agent in agents:
+            w = float(getattr(agent, "weight", 1.0) or 1.0)
+            value_sum += float(getattr(agent, attr, 0.0)) * w
+            weight_total += w
+        if weight_total <= 0.0:
+            return 0.0
+        return float(value_sum / weight_total)
+
     def _daily_river_disposal_share(self) -> float:
         total = self.daily_waste_to_tps_kg + self.daily_waste_to_river_kg
         if total <= 0.0:
@@ -515,7 +1109,10 @@ class WasteSimulationModel(mesa.Model):
         try:
             xs = households.geometry.x.to_numpy(dtype=float)
             ys = households.geometry.y.to_numpy(dtype=float)
-        except Exception:
+        except Exception as exc:
+            logger.debug(
+                "Ekstraksi koordinat vektor gagal, fallback per-geometri: %s", exc
+            )
             for i, geom in enumerate(households.geometry):
                 if geom is not None and not geom.is_empty:
                     pt = geom if geom.geom_type == "Point" else geom.centroid
@@ -556,8 +1153,217 @@ class WasteSimulationModel(mesa.Model):
             cache.append((neighbors, total_weight))
         self._neighbor_cache = cache
 
+    # ------------------------------------------------- v2.3 norms & dirtiness
+    def compute_c_sungai(self, agent) -> float:
+        seg = getattr(agent, "nearest_river_segment_id", None)
+        if seg is None:
+            return 0.0
+        load = float(self.river_visual_load_kg.get(str(seg), 0.0))
+        ratio = load / self.dirty_ref_kg_per_segment
+        return float(min(1.0, max(0.0, ratio)))
+
+    def compute_local_dirty_load(self, agent) -> float:
+        """W_lokal_i = drain_stock_i + tetangga<=40m + overflow pile TPS<=40m."""
+        total = float(getattr(agent, "drain_stock_kg", 0.0))
+        idx = getattr(self, "_household_index", {}).get(id(agent))
+        if idx is not None:
+            cache = getattr(self, "_neighbor_cache", [])
+            if idx < len(cache):
+                neighbors, _ = cache[idx]
+                for nb, _weight in neighbors:
+                    total += float(getattr(nb, "drain_stock_kg", 0.0))
+            nearby_tps = getattr(self, "_nearby_tps_cache", [])
+            if idx < len(nearby_tps):
+                for tps in nearby_tps[idx]:
+                    total += float(getattr(tps, "tps_overflow_pile_kg", 0.0))
+        return float(max(0.0, total))
+
+    def compute_c_lokal(self, agent) -> float:
+        ratio = self.compute_local_dirty_load(agent) / self.local_dirty_ref_kg
+        return float(min(1.0, max(0.0, ratio)))
+
+    def _v23_active_informal_options(self, agent) -> list[str]:
+        options = ["drain"]
+        if (
+            getattr(agent, "nearest_river_segment_id", None) is not None
+            and math.isfinite(float(getattr(agent, "d_eff_sungai", float("inf"))))
+            and float(getattr(agent, "d_eff_sungai", float("inf")))
+            <= self.d_max_river_m
+        ):
+            options.append("river")
+        if bool(getattr(agent, "allow_burning", False)):
+            options.append("burn")
+        return options
+
+    def _update_subjective_norms_v23(self) -> None:
+        agents = self.household_agents
+        n = len(agents)
+        if n == 0:
+            return
+        cache = getattr(self, "_neighbor_cache", None)
+        if cache is None or len(cache) != n:
+            self._build_neighbor_cache()
+            cache = self._neighbor_cache
+
+        alpha = self.dirty_env_alpha
+        current_day = int(self.day)
+        d_max = self.d_max_river_m
+        memory_days = self.norm_action_memory_days
+        half_life = self.norm_decay_half_life_days
+        dirty_ref = self.dirty_ref_kg_per_segment
+        local_ref = self.local_dirty_ref_kg
+        loads = self.river_visual_load_kg
+        adaptive = bool(getattr(self, "adaptive_attitude_enabled", False))
+        eta = float(getattr(self, "eta_att", 0.02))
+
+        drain = [float(a.drain_stock_kg) for a in agents]
+        weights_arr = [max(0.0, float(a.weight)) for a in agents]
+        last_days: list[int | None] = []
+        has_shares: list[bool] = []
+        sh_tps: list[float] = []
+        sh_river: list[float] = []
+        sh_drain: list[float] = []
+        sh_burn: list[float] = []
+        for a in agents:
+            ld = a.last_action_day
+            if ld is None:
+                last_days.append(None)
+            else:
+                try:
+                    last_days.append(int(ld))
+                except (TypeError, ValueError):
+                    last_days.append(0)
+            shares = a.last_action_shares
+            if shares:
+                has_shares.append(True)
+                sh_tps.append(float(shares.get("tps", 0.0)))
+                sh_river.append(float(shares.get("river", 0.0)))
+                sh_drain.append(float(shares.get("drain", 0.0)))
+                sh_burn.append(float(shares.get("burn", 0.0)))
+            else:
+                has_shares.append(False)
+                sh_tps.append(0.0)
+                sh_river.append(0.0)
+                sh_drain.append(0.0)
+                sh_burn.append(0.0)
+
+        # c_lokal precomputed sekali per update (O(n * derajat)).
+        tps_index = {id(t): i for i, t in enumerate(self.tps_agents)}
+        pile = [float(t.tps_overflow_pile_kg) for t in self.tps_agents]
+        nearby = getattr(self, "_nearby_tps_cache", [])
+        c_lokal_arr = [0.0] * n
+        for idx, agent in enumerate(agents):
+            total = drain[idx]
+            for j in agent.neighbor_indices:
+                if 0 <= j < n:
+                    total += drain[j]
+            if idx < len(nearby):
+                for tps in nearby[idx]:
+                    ti = tps_index.get(id(tps))
+                    if ti is not None:
+                        total += pile[ti]
+            ratio = max(0.0, total) / local_ref
+            c_lokal_arr[idx] = 1.0 if ratio >= 1.0 else (0.0 if ratio <= 0.0 else ratio)
+
+        river_cache: dict[str, float] = {}
+        for idx, agent in enumerate(agents):
+            omega_total = 0.0
+            w_tps = w_river = w_drain = w_burn = 0.0
+            for j in agent.neighbor_indices:
+                if j < 0 or j >= n:
+                    continue
+                last_day = last_days[j]
+                if last_day is None or not has_shares[j]:
+                    continue
+                age = current_day - last_day
+                if age < 0:
+                    age = 0
+                if memory_days > 0.0 and age > memory_days:
+                    continue
+                if half_life > 0.0 and age > 0:
+                    decay = 0.5 ** (age / half_life)
+                else:
+                    decay = 1.0
+                omega = weights_arr[j] * decay
+                if omega <= 0.0:
+                    continue
+                omega_total += omega
+                w_tps += omega * sh_tps[j]
+                w_river += omega * sh_river[j]
+                w_drain += omega * sh_drain[j]
+                w_burn += omega * sh_burn[j]
+
+            if omega_total > 0.0:
+                inv = 1.0 / omega_total
+                f_tps = w_tps * inv
+                f_river = w_river * inv
+                f_drain = w_drain * inv
+                f_burn = w_burn * inv
+            else:
+                f_tps = 0.5
+                f_river = f_drain = f_burn = 0.0
+                options = ["drain"]
+                d_river = float(agent.d_eff_sungai)
+                if (
+                    agent.nearest_river_segment_id is not None
+                    and math.isfinite(d_river)
+                    and d_river <= d_max
+                ):
+                    options.append("river")
+                if agent.allow_burning:
+                    options.append("burn")
+                share = 0.5 / len(options)
+                for key in options:
+                    if key == "river":
+                        f_river = share
+                    elif key == "drain":
+                        f_drain = share
+                    elif key == "burn":
+                        f_burn = share
+
+            seg = agent.nearest_river_segment_id
+            if seg is None:
+                c_sungai = 0.0
+            else:
+                seg_key = str(seg)
+                c_sungai = river_cache.get(seg_key)
+                if c_sungai is None:
+                    ratio = float(loads.get(seg_key, 0.0)) / dirty_ref
+                    c_sungai = (
+                        1.0 if ratio >= 1.0 else (0.0 if ratio <= 0.0 else ratio)
+                    )
+                    river_cache[seg_key] = c_sungai
+            c_lokal = c_lokal_arr[idx]
+            d_river = float(agent.d_eff_sungai)
+            c_env = (
+                (c_sungai if c_sungai >= c_lokal else c_lokal)
+                if math.isfinite(d_river) and d_river <= d_max
+                else c_lokal
+            )
+            sn_formal = f_tps - alpha * c_env
+            sn_river = f_river + alpha * c_sungai
+            sn_drain = f_drain + alpha * c_lokal
+            sn_burn = f_burn
+            sn_formal = 0.0 if sn_formal <= 0.0 else (1.0 if sn_formal >= 1.0 else sn_formal)
+            sn_river = 0.0 if sn_river <= 0.0 else (1.0 if sn_river >= 1.0 else sn_river)
+            sn_drain = 0.0 if sn_drain <= 0.0 else (1.0 if sn_drain >= 1.0 else sn_drain)
+            sn_burn = 0.0 if sn_burn <= 0.0 else (1.0 if sn_burn >= 1.0 else sn_burn)
+            agent.sn_formal = float(sn_formal)
+            agent.sn_river = float(sn_river)
+            agent.sn_drain = float(sn_drain)
+            agent.sn_burn = float(sn_burn)
+            agent.subjective_norm = float(sn_formal)
+            if adaptive:
+                agent.attitude = float(
+                    min(1.0, max(0.0, agent.attitude + eta * (sn_formal - agent.attitude)))
+                )
+        self._refresh_sn_means_cache()
+
     def update_subjective_norms(self) -> None:
         """SN_i(t) = max(0, komponen tetangga berbobot - alpha * C_sungai)."""
+        if self.model_version == "v2.3":
+            self._update_subjective_norms_v23()
+            return
         n = len(self.household_agents)
         if n == 0:
             return
@@ -633,6 +1439,97 @@ class WasteSimulationModel(mesa.Model):
                 sn = 1.0
             agent.subjective_norm = float(sn)
 
+    # ---------------------------------------------------- v2.3 rain & visual
+    def _route_indirect_washoff(self, wash_kg: float, segment_id: str) -> None:
+        amount = max(0.0, float(wash_kg))
+        if amount <= 0.0:
+            return
+        captured = amount * self.trash_rack_efficiency
+        indirect = amount - captured
+        if captured > 0.0:
+            self.daily_trash_rack_captured_kg += captured
+            self._trash_rack_captured_cum += captured
+        if indirect > 0.0:
+            seg = str(segment_id)
+            self.daily_indirect_washoff_kg += indirect
+            self._indirect_washoff_cum += indirect
+            self.daily_waste_to_river_kg += indirect
+            self.river_waste_local_kg[seg] = (
+                self.river_waste_local_kg.get(seg, 0.0) + indirect
+            )
+            self.daily_river_local_kg[seg] = (
+                self.daily_river_local_kg.get(seg, 0.0) + indirect
+            )
+            self.daily_river_inflow_kg[seg] = (
+                self.daily_river_inflow_kg.get(seg, 0.0) + indirect
+            )
+            self.daily_indirect_river_local_kg[seg] = (
+                self.daily_indirect_river_local_kg.get(seg, 0.0) + indirect
+            )
+
+    def _apply_rain_washoff_v23(self) -> None:
+        rain = float(getattr(self, "rain_intensity_today", 0.0) or 0.0)
+        if rain <= 0.0:
+            return
+        for agent in getattr(self, "household_agents", []):
+            stock = float(getattr(agent, "drain_stock_kg", 0.0))
+            if stock <= 0.0:
+                continue
+            seg = getattr(agent, "drain_target_river_segment_id", None)
+            if seg is None:
+                continue
+            slope = max(0.0, float(getattr(agent, "drain_slope_proxy", 0.0)))
+            frac = self.washoff_base_rate * rain * (1.0 + self.washoff_slope_gain * slope)
+            frac = min(1.0, max(0.0, frac))
+            wash = stock * frac
+            if wash <= 0.0:
+                continue
+            agent.drain_stock_kg = max(0.0, stock - wash)
+            self._route_indirect_washoff(wash, str(seg))
+
+        for tps in getattr(self, "tps_agents", []):
+            pile = float(getattr(tps, "tps_overflow_pile_kg", 0.0))
+            if pile <= 0.0:
+                continue
+            seg = getattr(tps, "overflow_target_river_segment_id", None)
+            if seg is None:
+                continue
+            frac = min(1.0, max(0.0, self.overflow_washoff_rate * rain))
+            wash = pile * frac
+            if wash <= 0.0:
+                continue
+            tps.tps_overflow_pile_kg = max(0.0, pile - wash)
+            self._route_indirect_washoff(wash, str(seg))
+
+    def _update_river_visual_v23(self) -> None:
+        flush = float(self.river_visual_flush_rate)
+        for sid in self.river_segment_ids:
+            prev = float(self.river_visual_load_kg.get(sid, 0.0))
+            inflow = float(self.daily_river_inflow_kg.get(sid, 0.0))
+            self.river_visual_load_kg[sid] = (1.0 - flush) * prev + inflow
+
+    def _apply_drain_cleanup_v23(self) -> None:
+        rate = float(self.drain_cleanup_rate)
+        if rate <= 0.0:
+            return
+        for agent in getattr(self, "household_agents", []):
+            stock = float(getattr(agent, "drain_stock_kg", 0.0))
+            if stock <= 0.0:
+                continue
+            removed = stock * rate
+            agent.drain_stock_kg = max(0.0, stock - removed)
+            self.daily_drain_cleaned_kg += removed
+            self._drain_cleaned_cum += removed
+
+    def _verify_mass_balance_v23(self) -> None:
+        error = self.mass_balance_error()
+        self.last_mass_balance_error = float(error)
+        self.mass_balance_error_daily[int(self.day)] = float(error)
+        if abs(error) > 1e-6:
+            logger.warning(
+                "Mass balance error hari %d sebesar %.6g kg", int(self.day), error
+            )
+
     # -------------------------------------------------------------- lifecycle
     def _record_daily_telemetry(self) -> None:
         day = int(self.day)
@@ -648,6 +1545,10 @@ class WasteSimulationModel(mesa.Model):
                     "accepted_kg": float(tps.daily_accepted_kg),
                     "rejected_events": int(tps.daily_rejected_count),
                     "pickup_events": int(1 if tps.emptied_today else 0),
+                    "tps_overflow_pile_kg": float(tps.tps_overflow_pile_kg),
+                    "tps_overflow_collected_kg": float(
+                        getattr(tps, "daily_overflow_collected_kg", 0.0)
+                    ),
                 }
             )
         if self.river_segment_ids:
@@ -664,6 +1565,12 @@ class WasteSimulationModel(mesa.Model):
                             self.daily_river_local_kg.get(sid, 0.0)
                         ),
                         "cumulative_waste_kg": float(cumulative.get(sid, 0.0)),
+                        "direct_river_waste_kg": float(
+                            self.daily_direct_river_local_kg.get(sid, 0.0)
+                        ),
+                        "indirect_washoff_kg": float(
+                            self.daily_indirect_river_local_kg.get(sid, 0.0)
+                        ),
                     }
                 )
 
@@ -671,6 +1578,7 @@ class WasteSimulationModel(mesa.Model):
         self.day += 1
         self.time = float(self.day)
         self._reset_daily_metrics()
+        self.rain_intensity_today = self.rain_intensity_for_day(int(self.day))
 
         # 1) Pengangkutan/pengosongan TPS oleh SanitationAgent.
         self.sanitation_agent.step()
@@ -684,12 +1592,23 @@ class WasteSimulationModel(mesa.Model):
                 for agent in self.household_agents:
                     agent.step()
 
-        # 3) Update norma sosial mingguan.
         interval = self.norm_update_interval_days
-        if interval > 0 and self.day % interval == 0:
-            self.update_subjective_norms()
+        if self.model_version == "v2.3":
+            # 3) Hujan & wash-off (hanya jika R_rain(day) > 0).
+            self._apply_rain_washoff_v23()
+            # 4) Visual decay sungai, cleanup drain, dan update norma berkala.
+            self._update_river_visual_v23()
+            self._apply_drain_cleanup_v23()
+            if interval > 0 and self.day % interval == 0:
+                self.update_subjective_norms()
+            # 5) Verifikasi mass balance harian.
+            self._verify_mass_balance_v23()
+        else:
+            # 3) Update norma sosial mingguan (jalur v1.5).
+            if interval > 0 and self.day % interval == 0:
+                self.update_subjective_norms()
 
-        # 4) Kumpulkan metrik harian (kecuali masa burn-in).
+        # Kumpulkan metrik harian (kecuali masa burn-in).
         if self._in_burn_in:
             return
         self.datacollector.collect(self)
@@ -704,16 +1623,32 @@ class WasteSimulationModel(mesa.Model):
         for agent in self.household_agents:
             agent.total_waste_to_tps_kg = 0.0
             agent.total_waste_to_river_kg = 0.0
+            agent.total_waste_to_drain_kg = 0.0
+            agent.total_waste_burned_kg = 0.0
+            agent.total_tps_overflow_kg = 0.0
             agent.overflow_count = 0.0
             agent.tps_disposal_count = 0.0
             agent.river_disposal_count = 0.0
+            agent.drain_disposal_count = 0.0
+            agent.burn_disposal_count = 0.0
+            agent.tps_overflow_count = 0.0
             if agent.last_action_day is not None:
                 agent.last_action_day = 0
+        for tps in self.tps_agents:
+            tps.total_accepted_kg = 0.0
+            tps.total_overflow_added_kg = 0.0
+            tps.total_overflow_collected_kg = 0.0
+            tps.overflow_events_total = 0
         self._event_seq = 0
         self._telemetry_events.clear()
         self._tps_daily_rows.clear()
         self._river_daily_rows.clear()
+        self._initial_waste_total = float(
+            sum(float(agent.current_waste_kg) for agent in self.household_agents)
+        )
         self._reset_daily_metrics()
+        if self.model_version == "v2.3":
+            self._initialize_v23_ledger()
         self.datacollector = self._make_datacollector()
 
     def _run_burn_in(self) -> None:
@@ -835,16 +1770,22 @@ class WasteSimulationModel(mesa.Model):
         generated_total = (
             sum(agent.daily_waste_kg for agent in self.household_agents) * self.day
         )
+        initial_total = float(getattr(self, "_initial_waste_total", 0.0))
         remaining = sum(agent.current_waste_kg for agent in self.household_agents)
+        # Kasus isi awal tong: total tersedia = generated + isi awal.
+        total_available = generated_total + initial_total
 
-        return {
+        summary = {
             "seed": int(self.seed),
+            "model_version": str(self.model_version),
             "zone_type": self.zone_type,
             "days": int(self.day),
             "households": int(len(self.household_agents)),
             "tps_count": int(len(self.tps_agents)),
             "river_segments": int(len(self.river_segment_ids)),
             "total_waste_generated_kg": float(generated_total),
+            "total_waste_initial_kg": float(initial_total),
+            "total_waste_available_kg": float(total_available),
             "total_waste_to_tps_kg": float(total_tps_kg),
             "total_waste_to_river_kg": float(total_river_kg),
             "total_overflow_events": float(total_overflow_events),
@@ -858,3 +1799,39 @@ class WasteSimulationModel(mesa.Model):
             "waste_remaining_in_storage_kg": float(remaining),
             "params": self.params,
         }
+        if self.model_version == "v2.3":
+            mean_sn_formal = self._mean_sn("sn_formal")
+            errors = list(self.mass_balance_error_daily.values())
+            summary.update(
+                {
+                    "total_direct_river_waste_kg": float(self._direct_river_cum),
+                    "total_indirect_washoff_kg": float(self._indirect_washoff_cum),
+                    "total_tps_overflow_added_kg": float(
+                        self._tps_overflow_added_cum
+                    ),
+                    "total_tps_overflow_collected_kg": float(
+                        self._overflow_collected_cum
+                    ),
+                    "total_tps_bin_collected_kg": float(self._tps_collected_cum),
+                    "total_drain_disposed_kg": float(self.daily_drain_disposed_kg)
+                    if self.day <= 0
+                    else float(
+                        sum(
+                            a.total_waste_to_drain_kg
+                            for a in self.household_agents
+                        )
+                    ),
+                    "total_burned_waste_kg": float(self._burned_cum),
+                    "total_trash_rack_captured_kg": float(
+                        self._trash_rack_captured_cum
+                    ),
+                    "mean_sn": float(mean_sn_formal),
+                    "mean_sn_formal": float(mean_sn_formal),
+                    "mean_sn_river": float(self._mean_sn("sn_river")),
+                    "mean_sn_drain": float(self._mean_sn("sn_drain")),
+                    "max_mass_balance_error_kg": float(
+                        max(abs(e) for e in errors) if errors else 0.0
+                    ),
+                }
+            )
+        return summary
