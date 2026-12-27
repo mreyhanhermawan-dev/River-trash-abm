@@ -629,16 +629,28 @@ def build_bottleneck_map(
 
     n = len(out)
     if "bottleneck_risk_score_mean" in out.columns:
+        raw_all = pd.to_numeric(
+            river_df["bottleneck_risk_score_mean"], errors="coerce"
+        ).to_numpy(dtype=float)
         raw = pd.to_numeric(
             out["bottleneck_risk_score_mean"], errors="coerce"
         ).to_numpy(dtype=float)
         source_label = "monte_carlo"
     elif "bottleneck_risk_score" in out.columns:
+        raw_all = pd.to_numeric(
+            river_df["bottleneck_risk_score"], errors="coerce"
+        ).to_numpy(dtype=float)
         raw = pd.to_numeric(
             out["bottleneck_risk_score"], errors="coerce"
         ).to_numpy(dtype=float)
         source_label = "simulation"
     elif "is_bottleneck_candidate" in out.columns:
+        raw_all = (
+            river_df["is_bottleneck_candidate"]
+            .fillna(False)
+            .astype(bool)
+            .to_numpy(dtype=float)
+        )
         raw = (
             out["is_bottleneck_candidate"]
             .fillna(False)
@@ -647,11 +659,13 @@ def build_bottleneck_map(
         )
         source_label = "candidate"
     else:
+        raw_all = np.zeros(len(river_df), dtype=float)
         raw = np.zeros(n, dtype=float)
         source_label = "none"
 
+    raw_all = np.where(np.isfinite(raw_all), np.maximum(raw_all, 0.0), 0.0)
     raw = np.where(np.isfinite(raw), np.maximum(raw, 0.0), 0.0)
-    max_raw = float(np.max(raw)) if n else 0.0
+    max_raw = float(np.max(raw_all)) if len(raw_all) else 0.0
     if max_raw > 0.0:
         scores = np.clip(raw / max_raw, 0.0, 1.0)
     else:

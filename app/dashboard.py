@@ -334,17 +334,8 @@ def folder_status(in_dir) -> dict:
 def discover_folders(extra_folders=None, repo_root=PROJECT_ROOT) -> list[dict]:
     """Daftar folder wilayah standar + folder upload sesi aktif."""
     repo_root = Path(repo_root)
-    base_defs = [
-        ("Kedaton (Pilot Dense)", repo_root / "data" / "processed_pilot_dense"),
-        (
-            "Jagabaya II (Pilot Residential)",
-            repo_root / "data" / "processed_pilot_residential",
-        ),
-        ("Tanpa DEM (Fallback)", repo_root / "data" / "processed_tanpa_dem"),
-        ("Bandar Lampung (Fase 1–2)", repo_root / "data" / "processed"),
-    ]
-    candidates: list[tuple[str, Path]] = list(base_defs)
-    # Pilot/percobaan v2.3 (folder *_v2.3 terpisah dari pilot v1.5).
+    # Pilot/percobaan v2.3 diprioritaskan di urutan teratas (default aktif).
+    candidates: list[tuple[str, Path]] = []
     data_root = repo_root / "data"
     if data_root.is_dir():
         v23_labels = {
@@ -356,6 +347,16 @@ def discover_folders(extra_folders=None, repo_root=PROJECT_ROOT) -> list[dict]:
                 continue
             label = v23_labels.get(path.name, f"{path.name} (v2.3)")
             candidates.append((label, path))
+    base_defs = [
+        ("Kedaton (Pilot Dense)", repo_root / "data" / "processed_pilot_dense"),
+        (
+            "Jagabaya II (Pilot Residential)",
+            repo_root / "data" / "processed_pilot_residential",
+        ),
+        ("Tanpa DEM (Fallback)", repo_root / "data" / "processed_tanpa_dem"),
+        ("Bandar Lampung (Fase 1–2)", repo_root / "data" / "processed"),
+    ]
+    candidates.extend(base_defs)
     # Folder wilayah permanen (data/regions) yang memiliki metadata.
     regions_root = DEFAULT_REGIONS_ROOT
     if regions_root.is_dir():
