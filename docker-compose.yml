@@ -1,0 +1,43 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: river_trash
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  martin:
+    image: ghcr.io/maplibre/martin:latest
+    depends_on:
+      - postgis
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgis:5432/river_trash
+    ports:
+      - "3000:3000"
+
+  titiler:
+    image: ghcr.io/developmentseed/titiler:latest
+    ports:
+      - "8001:8000"
+
+  api:
+    build: ./backend
+    depends_on:
+      - postgis
+      - redis
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: ./backend
+    depends_on:
+      - postgis
+      - redis
+    command: celery -A backend.workers worker --loglevel=info
